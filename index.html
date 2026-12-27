@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 8</title>
+<title>Coastal Downhill — Part 9</title>
 <style>
   html, body {
     margin: 0;
@@ -3095,6 +3095,10 @@ console.log(
 /* ---------------------------------------------------------------------
 /* ---------------------------------------------------------------------
 /* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
    5i. PLAYER — procedural anime girl on a longboard (Part 8)
    ---------------------------------------------------------------------
    No external model: everything is capsules, spheres and boxes, shaded
@@ -3303,13 +3307,13 @@ function buildRider() {
     const thigh = capsuleMesh(0.076, 0.34, MAT.skin);
     thigh.position.set(0, -0.17, 0);
     const thighPivot = new THREE.Group();
-    thighPivot.rotation.x = 0.21;
+    thighPivot.rotation.x = -0.18;
     thighPivot.add(thigh);
     leg.add(thighPivot);
 
     const shin = new THREE.Group();
     shin.position.set(0, -0.335, 0.053);
-    shin.rotation.x = -0.37;
+    shin.rotation.x = 0.34;
 
     const calf = capsuleMesh(0.06, 0.40, MAT.skin);
     calf.position.set(0, -0.20, 0);
@@ -3324,7 +3328,7 @@ function buildRider() {
     /* black shoe, turned across the deck like a real skate stance */
     const foot = new THREE.Group();
     foot.position.set(0, -0.44, 0.012);
-    foot.rotation.x = 0.14;
+    foot.rotation.x = -(thighPivot.rotation.x + shin.rotation.x) + 0.04;
     foot.rotation.y = side < 0 ? 1.28 : 0.98;
     const shoe = boxMesh(0.115, 0.082, 0.255, MAT.shoe);
     shoe.position.set(0, 0.045, 0.012);
@@ -3341,6 +3345,8 @@ function buildRider() {
     leg.add(shin);
     leg.userData.shin = shin;
     leg.userData.foot = foot;
+    leg.userData.thigh = thighPivot;
+    leg.userData.sole = sole;
     return leg;
   }
   parts.leftLeg = buildLeg(-1);
@@ -3380,10 +3386,12 @@ function buildRider() {
   hood.scale.set(1, 0.72, 0.92);
   hood.position.set(0, 0.42, -0.13);
   torso.add(hood);
+  parts.hood = hood;
   const hoodLip = sphereMesh(0.115, MAT.hoodie, 12, 8);
   hoodLip.scale.set(1.25, 0.5, 0.8);
   hoodLip.position.set(0, 0.44, -0.05);
   torso.add(hoodLip);
+  parts.hoodLip = hoodLip;
 
   /* collar */
   const collar = pMesh(new THREE.CylinderGeometry(0.105, 0.135, 0.09, 12, 1, true), MAT.hoodieDark, 0, 0.45, 0.005);
@@ -3451,17 +3459,21 @@ function buildRider() {
   back.scale.set(1.0, 0.95, 0.85);
   back.position.set(0, -0.045, -0.075);
   hair.add(back);
+  parts.hairBack = back;
   const nape = sphereMesh(0.15, MAT.hairDark, 12, 10);
   nape.scale.set(1.02, 0.68, 0.72);
   nape.position.set(0, -0.15, -0.055);
   hair.add(nape);
+  parts.hairNape = nape;
 
   /* two side locks framing the cheeks */
+  parts.hairLocks = [];
   for (const sx of [-1, 1]) {
     const lock = capsuleMesh(0.052, 0.26, MAT.hair, 8);
     lock.position.set(sx * 0.163, -0.075, 0.012);
     lock.rotation.z = sx * 0.10;
     hair.add(lock);
+    parts.hairLocks.push(lock);
     const tip = sphereMesh(0.05, MAT.hair, 8, 6);
     tip.scale.set(1, 0.8, 1);
     tip.position.set(sx * 0.176, -0.195, 0.035);
@@ -3542,10 +3554,10 @@ PLAYER.parts = {};
   rider.parts.torso.rotation.y = -0.10;
   rider.parts.head.rotation.y = 0.10;
 
-  rider.parts.leftLeg.rotation.x = 0.06;
-  rider.parts.leftLeg.rotation.z = -0.03;
-  rider.parts.rightLeg.rotation.x = -0.04;
-  rider.parts.rightLeg.userData.shin.rotation.x = -0.24;
+  /* legs square to the deck so both soles sit level on the grip */
+  rider.parts.leftLeg.rotation.x = 0;
+  rider.parts.leftLeg.rotation.z = 0;
+  rider.parts.rightLeg.rotation.x = 0;
 
   rider.parts.leftArm.rotation.x = -0.30;
   rider.parts.leftArm.rotation.z = -0.42;
@@ -3578,15 +3590,16 @@ GAME.player.distance = PLAYER.distance;
 /* ---------------------------------------------------------------------
    the camera rides behind her — her back to the lens, the road ahead
    ------------------------------------------------------------------ */
-const CHASE = { back: 4.8, up: 2.20, lookAhead: 15, lookUp: 1.15 };
+const CHASE = { back: 4.8, up: 2.20, side: 0.95, lookAhead: 15, lookUp: 1.15 };
 const chaseLook = new THREE.Vector3();
 const chaseTan = new THREE.Vector3();
 function placeChaseCamera() {
   getTrackTangent(PLAYER.distance, chaseTan);
+  /* a touch off her right shoulder, so the stance reads */
   camera.position.set(
-    playerGroup.position.x - chaseTan.x * CHASE.back,
+    playerGroup.position.x - chaseTan.x * CHASE.back + chaseTan.z * CHASE.side,
     playerGroup.position.y + CHASE.up,
-    playerGroup.position.z - chaseTan.z * CHASE.back
+    playerGroup.position.z - chaseTan.z * CHASE.back - chaseTan.x * CHASE.side
   );
   getTrackPoint(PLAYER.distance + CHASE.lookAhead, 0, chaseLook);
   camera.lookAt(chaseLook.x, chaseLook.y + CHASE.lookUp, chaseLook.z);
@@ -3606,6 +3619,362 @@ console.log(
   ' · placed at ' + PLAYER.distance.toFixed(1) + ' m'
 );
 
+/* ---------------------------------------------------------------------
+   5j. THE RIDE — motion model + pose blender (Part 9)
+   ---------------------------------------------------------------------
+   She shoves off with one foot for the first three seconds, then rolls
+   the coast road: knees bent, leaning into every bend, arms out for
+   balance and counter-swinging against the lean, board tipped up on its
+   edge through the turns, hair and hoodie trailing with the speed.
+   Crouches when she gathers speed, gets deeper and twists when she
+   breaks into a slide, tucks her knees on an ollie, and throws both arms
+   up when she reaches the torii.
+
+   Nothing snaps: every joint chases its target through an exponential
+   ease, and the states themselves (lean, slide, air, crouch, cheer) are
+   damped before they reach the joints.
+   ------------------------------------------------------------------ */
+
+/* --- joint handles --------------------------------------------------- */
+const RIG = {
+  root: PLAYER.parts.root,
+  board: PLAYER.parts.board,
+  torso: PLAYER.parts.torso,
+  head: PLAYER.parts.head,
+  hair: PLAYER.parts.hair,
+  hood: PLAYER.parts.hood || null,
+  hoodLip: PLAYER.parts.hoodLip || null,
+  hairBack: PLAYER.parts.hairBack || null,
+  hairNape: PLAYER.parts.hairNape || null,
+  hairLocks: PLAYER.parts.hairLocks || [],
+  leftArm: PLAYER.parts.leftArm,
+  rightArm: PLAYER.parts.rightArm,
+  foreL: PLAYER.parts.leftArm.userData.forearm,
+  foreR: PLAYER.parts.rightArm.userData.forearm,
+  leftLeg: PLAYER.parts.leftLeg,
+  rightLeg: PLAYER.parts.rightLeg,
+  thighL: PLAYER.parts.leftLeg.userData.thigh,
+  thighR: PLAYER.parts.rightLeg.userData.thigh,
+  shinL: PLAYER.parts.leftLeg.userData.shin,
+  shinR: PLAYER.parts.rightLeg.userData.shin,
+  footL: PLAYER.parts.leftLeg.userData.foot,
+  footR: PLAYER.parts.rightLeg.userData.foot,
+  soleL: PLAYER.parts.leftLeg.userData.sole,
+  soleR: PLAYER.parts.rightLeg.userData.sole
+};
+
+/* the board tips about its own deck, not about the tarmac under it */
+const boardPivot = new THREE.Group();
+boardPivot.position.set(0, 0.092, 0);
+RIG.board.position.y = -0.092;
+playerGroup.add(boardPivot);
+boardPivot.add(RIG.board);
+RIG.boardPivot = boardPivot;
+
+/* the pose Part 8 left her in — everything below is a delta from here */
+const REST = {
+  torso: RIG.torso.rotation.clone(),
+  head: RIG.head.rotation.clone(),
+  armL: RIG.leftArm.rotation.clone(),
+  armR: RIG.rightArm.rotation.clone(),
+  foreL: RIG.foreL.rotation.x,
+  foreR: RIG.foreR.rotation.x,
+  legL: RIG.leftLeg.rotation.clone(),
+  legR: RIG.rightLeg.rotation.clone(),
+  thighL: RIG.thighL.rotation.x,
+  thighR: RIG.thighR.rotation.x,
+  shinL: RIG.shinL.rotation.x,
+  shinR: RIG.shinR.rotation.x,
+  footL: RIG.footL.rotation.x,
+  footR: RIG.footR.rotation.x,
+  rootY: RIG.root.position.y,
+  deckTop: PLAYER.parts.board.userData.deckTop
+};
+
+/* --- little maths (clamp + smoothstep already live at the top) -------- */
+const sgn = (v) => (v > 0 ? 1 : v < 0 ? -1 : 0);
+const damp = (cur, target, tau, dt) => cur + (target - cur) * (1 - Math.exp(-dt / tau));
+function wrapPi(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+const _sp = new THREE.Vector3();
+const _st = new THREE.Vector3();
+const _sw = new THREE.Vector3();
+const clampS = (d) => clamp(d, 0.5, TRACK.length - 1.5);
+function roadY(d) { getTrackPoint(clampS(d), 0, _sp); return _sp.y; }
+function yawAt(d) { getTrackTangent(clampS(d), _st); return Math.atan2(_st.x, _st.z); }
+/* how fast the road is turning, in radians per metre (+ = left) */
+function steerAt(d) { return wrapPi(yawAt(d + 3) - yawAt(d - 3)) / 6; }
+
+/* --- the race -------------------------------------------------------- */
+const PUSH_TIME = 3.0;          // seconds of pushing off the line
+const FINISH_AT = 1844;         // she rolls to a stop just short of the torii
+const OLLIES = [250, 830, 1560, 1700];
+
+const RACE = {
+  t: 0,
+  phase: 'push',                // push → ride
+  distance: PLAYER.distance,
+  lateral: 0,
+  speed: 0,
+  prevSpeed: 0,
+  hop: 0, vy: 0, airborne: false,
+  lean: 0, slide: 0, crouch: 0, air: 0, armsUp: 0,
+  push: 0, out: 0, sweep: 0,
+  ollie: 0,
+  steer: 0
+};
+
+/* --- pose: current values, targets, and how fast each joint chases ---- */
+const POSE = {
+  torsoX: 0, torsoY: 0, torsoZ: 0,
+  headX: 0, headY: 0, headZ: 0,
+  armLX: 0, armLY: 0, armLZ: 0, foreL: 0,
+  armRX: 0, armRY: 0, armRZ: 0, foreR: 0,
+  thighL: 0, thighR: 0, shinL: 0, shinR: 0, legLZ: 0, legRZ: 0,
+  boardX: 0, boardY: 0, boardZ: 0,
+  hairX: 0, hairZ: 0, backX: 0, backZ: 0, hoodX: 0, hoodZ: 0
+};
+const TP = {};
+for (const k in POSE) TP[k] = 0;
+
+const TAU = {
+  torsoX: 0.20, torsoY: 0.18, torsoZ: 0.16,
+  headX: 0.16, headY: 0.15, headZ: 0.15,
+  armLX: 0.15, armLY: 0.17, armLZ: 0.14, foreL: 0.14,
+  armRX: 0.15, armRY: 0.17, armRZ: 0.14, foreR: 0.14,
+  thighL: 0.20, thighR: 0.16, shinL: 0.19, shinR: 0.15,
+  legLZ: 0.22, legRZ: 0.18,
+  boardX: 0.13, boardY: 0.13, boardZ: 0.10,
+  hairX: 0.11, hairZ: 0.10, backX: 0.10, backZ: 0.09,
+  hoodX: 0.11, hoodZ: 0.10
+};
+
+/* --- the ride step ---------------------------------------------------- */
+function stepRide(dt) {
+  RACE.prevSpeed = RACE.speed;
+  RACE.t += dt;
+
+  if (RACE.phase === 'push') {
+    /* three shoves inside three seconds, one shove per second */
+    RACE.push = (RACE.t % 1.0) / 1.0;
+    const u = clamp(RACE.t / PUSH_TIME, 0, 1);
+    RACE.speed = 2.9 * u * u * (3 - 2 * u);
+    if (RACE.t >= PUSH_TIME) { RACE.phase = 'ride'; RACE.push = 0; }
+  } else {
+    /* rolling: gravity pulls, the tight bends scrub speed off */
+    const d = RACE.distance;
+    const grade = (roadY(d - 6) - roadY(d + 6)) / 12;
+    const turn = Math.abs(steerAt(d));
+    let target = 15 + 46 * grade - 130 * turn;
+    if (d > FINISH_AT - 70) target = Math.min(target, (FINISH_AT - d) * 0.45);
+    target = clamp(target, 0, 26);
+    RACE.speed = damp(RACE.speed, target, target > RACE.speed ? 1.0 : 0.55, dt);
+  }
+
+  RACE.distance = Math.min(TRACK.length - 2.5, RACE.distance + RACE.speed * dt);
+
+  /* --- steering: she follows the road, taking a line into the bend --- */
+  const steer = steerAt(RACE.distance);
+  RACE.steer = steer;
+  RACE.lateral = damp(RACE.lateral, clamp(-steer * RACE.speed * 22, -1.4, 1.4), 0.45, dt);
+
+  /* --- lean: the proper two-wheeler lean angle for this speed + bend -- */
+  const leanTarget = clamp(-Math.atan((RACE.speed * RACE.speed * steerAt(RACE.distance + 2)) / 9.8) * 1.2, -0.85, 0.85);
+  RACE.lean = damp(RACE.lean, leanTarget, 0.26, dt);
+
+  /* --- sliding when she leans hard at speed -------------------------- */
+  const slideTarget = (Math.abs(RACE.lean) > 0.40 && RACE.speed > 7) ? 1 : 0;
+  RACE.slide = damp(RACE.slide, slideTarget, 0.32, dt);
+
+  /* --- ollies: a kick of the tail on the straights ------------------- */
+  if (!RACE.airborne && RACE.phase === 'ride' &&
+      RACE.ollie < OLLIES.length && RACE.distance >= OLLIES[RACE.ollie]) {
+    RACE.airborne = true;
+    RACE.vy = 3.4;
+    RACE.ollie++;
+  }
+  if (RACE.airborne) {
+    RACE.vy -= 9.8 * dt;
+    RACE.hop += RACE.vy * dt;
+    if (RACE.hop <= 0) { RACE.hop = 0; RACE.vy = 0; RACE.airborne = false; }
+  }
+  RACE.air = damp(RACE.air, RACE.airborne ? 1 : 0, RACE.airborne ? 0.09 : 0.15, dt);
+
+  /* --- crouch when she gathers speed --------------------------------- */
+  const accel = (RACE.speed - RACE.prevSpeed) / Math.max(dt, 1e-4);
+  RACE.crouch = damp(RACE.crouch, clamp(accel / 5.5, 0, 1), 0.30, dt);
+
+  /* --- arms up once the finish line is close ------------------------- */
+  const cheerTarget = (RACE.phase === 'ride' && FINISH_AT - RACE.distance < 26) ? 1 : 0;
+  RACE.armsUp = damp(RACE.armsUp, cheerTarget, 0.55, dt);
+
+  placePlayer(RACE.distance, RACE.lateral);
+  playerGroup.position.y += RACE.hop;
+  GAME.player.distance = RACE.distance;
+  GAME.player.speed = RACE.speed;
+
+  /* --- the sun's shadow box rides with her --------------------------- */
+  sun.target.position.copy(playerGroup.position);
+  sun.position.copy(playerGroup.position).addScaledVector(SET.sunDirection, 120);
+  sun.target.updateMatrixWorld();
+  sun.updateMatrixWorld();
+
+  /* the camera sits a little further back the faster she goes */
+  const sp = clamp(RACE.speed / 20, 0, 1);
+  CHASE.back = damp(CHASE.back, 4.7 + 0.7 * sp, 0.6, dt);
+  CHASE.up = damp(CHASE.up, 2.15 + 0.12 * sp, 0.6, dt);
+
+  poseTargets(dt);
+  for (const k in POSE) POSE[k] = damp(POSE[k], TP[k], TAU[k], dt);
+  applyPose();
+  settleFeet(dt);
+}
+
+/* --- what the pose should look like right now ------------------------ */
+function poseTargets(dt) {
+  const sp = clamp(RACE.speed / 20, 0, 1);          // 0..1 of top speed
+  const lean = RACE.lean;                           // rad, + turns left
+  const slide = RACE.slide;
+  const air = RACE.air;
+  const up = RACE.armsUp;
+  const glide = 1 - air;                            // grounded-ness
+  const t = RACE.t;
+
+  /* the push stroke: 0 = foot on the deck, 1 = foot planted on the road */
+  let out = 0, sweep = 0;
+  if (RACE.phase === 'push') {
+    const p = RACE.push;
+    out = smoothstep(0.12, 0.42, p) * (1 - smoothstep(0.66, 0.94, p));
+    sweep = smoothstep(0.20, 0.86, p);
+  }
+  RACE.out = out;
+  RACE.sweep = sweep;
+
+  /* how deep she sits: accelerating, fast, sliding, or mid-shove */
+  const ride = Math.min(1, 0.18 + 0.40 * RACE.crouch + 0.30 * sp) * glide
+    + 0.55 * slide * glide;
+  const crouchL = ride + 0.60 * out;              // the standing knee sinks
+  const crouchR = ride + 0.10 * out;              // the pushing leg reaches down
+  const crouch = ride + 0.60 * out;
+
+  const bob = Math.sin(t * 2.1) * 0.5 + Math.sin(t * 3.6 + 1.3) * 0.5;
+  const flutter = Math.sin(t * 7.4) * 0.6 + Math.sin(t * 11.1 + 0.7) * 0.4;
+
+  /* torso: leans into the turn, twists away on a slide, sits up to cheer */
+  TP.torsoX = 0.26 * crouch + 0.15 * out - 0.12 * air - 0.26 * up + 0.02 * bob * sp;
+  TP.torsoY = -lean * 0.26 - sgn(lean) * 0.55 * slide + 0.05 * out;
+  TP.torsoZ = lean * 0.95;
+
+  /* head: looks into the corner, sits up straight for the finish */
+  TP.headX = -0.16 * crouch + 0.10 * air - 0.20 * up;
+  TP.headY = -lean * 0.45 + sgn(lean) * 0.30 * slide;
+  TP.headZ = -lean * 0.30;
+
+  /* legs: knees stay bent, tuck up in the air, straighten for the shove */
+  TP.thighL = -0.56 * crouchL - 1.15 * air - 0.10 * up;
+  TP.thighR = -0.56 * crouchR - 1.15 * air - 0.10 * up + 0.14 * out;
+  TP.shinL = 0.90 * crouchL + 1.55 * air + 0.15 * up;
+  TP.shinR = 0.90 * crouchR + 1.55 * air + 0.15 * up - 0.20 * out;
+  TP.legLZ = -lean * 0.07 - 0.02;
+  TP.legRZ = lean * 0.07 + 0.02 + 0.30 * out;
+
+  /* arms: wide for balance, one up and one down through a carve,
+     both to the sky at the finish */
+  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out;
+  TP.armLZ = -spread + lean * 0.32 - 2.15 * up + 0.05 * flutter * sp;
+  TP.armRZ = spread + lean * 0.32 + 2.15 * up - 0.05 * flutter * sp;
+  TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out;
+  TP.armRX = -0.22 * sp - 0.28 * air + 0.10 * up - 0.26 * out;
+  TP.armLY = -lean * 0.12;
+  TP.armRY = -lean * 0.12;
+  TP.foreL = 0.50 * sp + 0.30 * air - 0.30 * up + 0.12 * out;
+  TP.foreR = 0.50 * sp + 0.30 * air - 0.30 * up - 0.12 * out;
+
+  /* board: tips up on its edge through the turn, fishtails on a slide,
+     nose up over an ollie */
+  TP.boardZ = clamp(lean * 0.72, -0.45, 0.45);
+  TP.boardY = -sgn(lean) * 0.42 * slide;
+  TP.boardX = -0.20 * air;
+
+  /* hair + hoodie trailing behind the speed, swinging through the turns */
+  const blow = -0.17 * sp - 0.12 * air;
+  TP.hairX = blow + 0.070 * flutter * sp + 0.03 * Math.sin(t * 1.7);
+  TP.hairZ = -lean * 0.20 + 0.055 * Math.sin(t * 6.1) * sp + 0.02 * Math.sin(t * 2.3);
+  TP.backX = blow * 0.75 + 0.10 * flutter * sp;
+  TP.backZ = -lean * 0.30;
+  TP.hoodX = -0.09 * sp - 0.05 * air + 0.06 * flutter * sp;
+  TP.hoodZ = -lean * 0.16;
+}
+
+/* --- write the blended pose onto the rig ------------------------------ */
+function applyPose() {
+  RIG.torso.rotation.set(REST.torso.x + POSE.torsoX, REST.torso.y + POSE.torsoY, REST.torso.z + POSE.torsoZ);
+  RIG.head.rotation.set(REST.head.x + POSE.headX, REST.head.y + POSE.headY, REST.head.z + POSE.headZ);
+
+  RIG.leftArm.rotation.set(REST.armL.x + POSE.armLX, REST.armL.y + POSE.armLY, REST.armL.z + POSE.armLZ);
+  RIG.rightArm.rotation.set(REST.armR.x + POSE.armRX, REST.armR.y + POSE.armRY, REST.armR.z + POSE.armRZ);
+  RIG.foreL.rotation.x = REST.foreL + POSE.foreL;
+  RIG.foreR.rotation.x = REST.foreR + POSE.foreR;
+
+  RIG.thighL.rotation.x = REST.thighL + POSE.thighL;
+  RIG.thighR.rotation.x = REST.thighR + POSE.thighR;
+  RIG.shinL.rotation.x = REST.shinL + POSE.shinL;
+  RIG.shinR.rotation.x = REST.shinR + POSE.shinR;
+  RIG.leftLeg.rotation.z = REST.legL.z + POSE.legLZ;
+  RIG.rightLeg.rotation.z = REST.legR.z + POSE.legRZ;
+
+  /* keep the soles level with the deck whatever the knee is doing */
+  RIG.footL.rotation.x = -(REST.thighL + POSE.thighL + REST.shinL + POSE.shinL) + REST.footL;
+  RIG.footR.rotation.x = -(REST.thighR + POSE.thighR + REST.shinR + POSE.shinR) + REST.footR;
+
+  RIG.boardPivot.rotation.set(POSE.boardX, POSE.boardY, POSE.boardZ);
+
+  RIG.hair.rotation.set(POSE.hairX, 0, POSE.hairZ);
+  if (RIG.hairBack) { RIG.hairBack.rotation.set(POSE.backX, 0, POSE.backZ); }
+  if (RIG.hairNape) { RIG.hairNape.rotation.set(POSE.backX * 0.7, 0, POSE.backZ * 0.8); }
+  for (let i = 0; i < RIG.hairLocks.length; i++) {
+    RIG.hairLocks[i].rotation.z = (i ? -1 : 1) * (0.10 + POSE.hairZ * 0.6);
+  }
+  if (RIG.hood) { RIG.hood.rotation.set(POSE.hoodX, 0, POSE.hoodZ); }
+  if (RIG.hoodLip) { RIG.hoodLip.rotation.set(POSE.hoodX * 0.8, 0, POSE.hoodZ * 0.7); }
+}
+
+/* --- solve the hips from the feet, and keep the board under them ------ */
+const PIVOT_Y = 0.092;
+function settleFeet(dt) {
+  playerGroup.updateMatrixWorld(true);
+  const soleL = RIG.soleL.getWorldPosition(_sw).y;
+  const soleR = RIG.soleR.getWorldPosition(_sw).y;
+
+  if (RACE.air > 0.35) {
+    /* airborne: the deck stays glued under her feet while the knees tuck */
+    RIG.root.position.y = damp(RIG.root.position.y, REST.rootY, 0.12, dt);
+    const want = (Math.min(soleL, soleR) - 0.011) - playerGroup.position.y - (REST.deckTop - PIVOT_Y);
+    RIG.boardPivot.position.y = damp(RIG.boardPivot.position.y, want, 0.09, dt);
+    return;
+  }
+
+  RIG.boardPivot.position.y = damp(RIG.boardPivot.position.y, PIVOT_Y, 0.09, dt);
+  /* during a shove the pushing foot is free — the standing one rules */
+  const sole = (RACE.phase === 'push' && RACE.out > 0.15) ? soleL : Math.min(soleL, soleR);
+  const deck = playerGroup.position.y + RIG.boardPivot.position.y + (REST.deckTop - PIVOT_Y);
+  RIG.root.position.y -= (sole - 0.011) - deck;
+}
+
+/* --- expose for the tooling and later parts --------------------------- */
+GAME.race = RACE;
+GAME.refs.rig = RIG;
+GAME.advanceRide = stepRide;
+
+console.log(
+  '[ride] push off 0–' + PUSH_TIME.toFixed(0) + ' s · ollies at ' + OLLIES.join('/', ', ') +
+  ' m · finish at ' + FINISH_AT + ' m · ' + Object.keys(POSE).length + ' eased pose channels'
+);
+
 /* the sun's shadow box follows the start of the stage for now */
 (function placeSunShadow() {
   const start = getTrackPoint(0, 0, new THREE.Vector3());
@@ -3620,7 +3989,8 @@ console.log(
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
-  // the camera rides behind the rider (Part 8); when she moves, it follows
+  // the race: motion, pose, then the camera that follows her
+  stepRide(dt);
   placeChaseCamera();
 
   // keep the sky dome and the sun bloom centred on the viewer
