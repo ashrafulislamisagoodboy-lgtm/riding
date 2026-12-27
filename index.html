@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 9</title>
+<title>Coastal Downhill — Part 10</title>
 <style>
   html, body {
     margin: 0;
@@ -3620,7 +3620,7 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
-   5j. THE RIDE — motion model + pose blender (Part 9)
+   5j. THE RIDE — motion model + pose blender (Parts 9–10)
    ---------------------------------------------------------------------
    She shoves off with one foot for the first three seconds, then rolls
    the coast road: knees bent, leaning into every bend, arms out for
@@ -3714,13 +3714,63 @@ const PUSH_TIME = 3.0;          // seconds of pushing off the line
 const FINISH_AT = 1844;         // she rolls to a stop just short of the torii
 const OLLIES = [250, 830, 1560, 1700];
 
+/* --- the rules of the descent (Part 10) ------------------------------- */
+const KMH = 3.6;
+const START_SPEED = 23 / KMH;   // 23 km/h rolling off the line
+const V_MAX = 101 / KMH;        // drag ceiling: about 101 km/h
+const LAT_LIMIT = 4.2;          // metres either side of the centre line
+const EDGE_SOFT = 3.80;         // the verge starts leaning back on her here
+const GRASS_ON = 3.82;          // past the white line the tarmac gives out
+const ROLL_RESIST = 0.22;       // bearings and air, always against her
+
+/* --- keys ------------------------------------------------------------- */
+const KEYS = { up: false, left: false, right: false };
+const KEYMAP = {
+  ArrowUp: 'up', KeyW: 'up',
+  ArrowLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', KeyD: 'right'
+};
+function onKey(e, down) {
+  const k = KEYMAP[e.code] || KEYMAP[e.key];
+  if (!k) return;
+  KEYS[k] = down;
+  if (e.preventDefault) e.preventDefault();
+}
+window.addEventListener('keydown', (e) => onKey(e, true), { passive: false });
+window.addEventListener('keyup', (e) => onKey(e, false), { passive: false });
+window.addEventListener('blur', () => { for (const k in KEYS) KEYS[k] = false; });
+
+/* --- the temporary speed read-out ------------------------------------- */
+let shownKmh = -1;
+const SPEED_LABEL = (function buildSpeedLabel() {
+  const wrap = document.createElement('div');
+  wrap.id = 'debug-speed';
+  wrap.style.cssText = [
+    'position:fixed', 'left:18px', 'bottom:16px', 'z-index:20',
+    'font:700 34px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+    'color:#eef7ff', 'text-shadow:0 2px 12px rgba(4,16,34,.75)',
+    'letter-spacing:.01em', 'pointer-events:none', 'user-select:none',
+    'transition:opacity .3s'
+  ].join(';');
+  const big = document.createElement('span');
+  big.textContent = '0 km/h';
+  const sub = document.createElement('div');
+  sub.textContent = 'tuck ▲ · steer ◀ ▶';
+  sub.style.cssText = 'margin-top:6px;font:600 11px/1 ui-monospace,monospace;letter-spacing:.08em;opacity:.62;text-transform:uppercase';
+  wrap.appendChild(big);
+  wrap.appendChild(sub);
+  document.body.appendChild(wrap);
+  return big;
+})();
+
 const RACE = {
   t: 0,
   phase: 'push',                // push → ride
   distance: PLAYER.distance,
   lateral: 0,
-  speed: 0,
-  prevSpeed: 0,
+  speed: START_SPEED,
+  prevSpeed: START_SPEED,
+  steerInput: 0, tuck: 0, grass: 0, buzz: 0, accel: 0,
   hop: 0, vy: 0, airborne: false,
   lean: 0, slide: 0, crouch: 0, air: 0, armsUp: 0,
   push: 0, out: 0, sweep: 0,
@@ -3758,33 +3808,61 @@ function stepRide(dt) {
   RACE.prevSpeed = RACE.speed;
   RACE.t += dt;
 
+  /* the shove off the line keeps Part 9's three strokes */
   if (RACE.phase === 'push') {
-    /* three shoves inside three seconds, one shove per second */
     RACE.push = (RACE.t % 1.0) / 1.0;
-    const u = clamp(RACE.t / PUSH_TIME, 0, 1);
-    RACE.speed = 2.9 * u * u * (3 - 2 * u);
     if (RACE.t >= PUSH_TIME) { RACE.phase = 'ride'; RACE.push = 0; }
-  } else {
-    /* rolling: gravity pulls, the tight bends scrub speed off */
-    const d = RACE.distance;
-    const grade = (roadY(d - 6) - roadY(d + 6)) / 12;
-    const turn = Math.abs(steerAt(d));
-    let target = 15 + 46 * grade - 130 * turn;
-    if (d > FINISH_AT - 70) target = Math.min(target, (FINISH_AT - d) * 0.45);
-    target = clamp(target, 0, 26);
-    RACE.speed = damp(RACE.speed, target, target > RACE.speed ? 1.0 : 0.55, dt);
+  }
+
+  /* ---------------- the rider's hands ---------------- */
+  const steerIn = (KEYS.right ? 1 : 0) - (KEYS.left ? 1 : 0);
+  RACE.steerInput = damp(RACE.steerInput, steerIn, 0.10, dt);
+  RACE.tuck = damp(RACE.tuck, KEYS.up ? 1 : 0, 0.22, dt);
+
+  const d0 = RACE.distance;
+  const sp0 = clamp(RACE.speed / 18, 0, 1);       // 0..1 of "fast"
+
+  /* ---------------- lateral: steering + soft edges ---------------- */
+  const latRate = -RACE.steerInput * (3.4 - 1.9 * sp0) * (1 - 0.45 * RACE.grass);
+  RACE.lateral += latRate * dt;
+
+  /* the verge leans back on her the closer she gets to the edge */
+  const edge = Math.abs(RACE.lateral);
+  if (edge > EDGE_SOFT) {
+    RACE.lateral -= sgn(RACE.lateral) * (edge - EDGE_SOFT) * (1.0 + 1.5 * sp0) * dt;
+  }
+  RACE.lateral = clamp(RACE.lateral, -LAT_LIMIT, LAT_LIMIT);
+
+  /* ---------------- grass: heavy drag and a buzz ---------------- */
+  const onGrass = clamp((Math.abs(RACE.lateral) - GRASS_ON) / 0.30, 0, 1);
+  RACE.grass = damp(RACE.grass, onGrass, 0.12, dt);
+  RACE.buzz = damp(RACE.buzz, RACE.grass * (0.35 + 0.65 * clamp(RACE.speed / 14, 0, 1)), 0.10, dt);
+
+  /* ---------------- speed: slope, tuck, drag ---------------- */
+  const grade = (roadY(d0 - 3) - roadY(d0 + 3)) / 6;          // + means it falls
+  const grav = 9.81 * grade * 1.05;
+  const tuckDrive = RACE.tuck * (0.30 + 0.55 * clamp(RACE.speed / 14, 0, 1));
+  const stroke = RACE.phase === 'push'
+    ? smoothstep(0.18, 0.40, RACE.push) * (1 - smoothstep(0.78, 0.98, RACE.push)) : 0;
+  const dragK = 0.00092 * (1 - 0.35 * RACE.tuck);
+  let accel = grav + tuckDrive + stroke * 0.6 - ROLL_RESIST - dragK * RACE.speed * RACE.speed;
+  accel -= RACE.grass * (2.8 + 1.4 * clamp(RACE.speed / 12, 0, 1));
+
+  RACE.speed = clamp(RACE.speed + accel * dt, 0, V_MAX);
+
+  /* she rolls to a stop under the torii, then the cheer takes over */
+  if (RACE.distance > FINISH_AT - 45) {
+    RACE.speed = Math.min(RACE.speed, Math.max(0, (FINISH_AT - RACE.distance) * 0.6));
   }
 
   RACE.distance = Math.min(TRACK.length - 2.5, RACE.distance + RACE.speed * dt);
+  RACE.accel = accel;
 
-  /* --- steering: she follows the road, taking a line into the bend --- */
-  const steer = steerAt(RACE.distance);
-  RACE.steer = steer;
-  RACE.lateral = damp(RACE.lateral, clamp(-steer * RACE.speed * 22, -1.4, 1.4), 0.45, dt);
-
-  /* --- lean: the proper two-wheeler lean angle for this speed + bend -- */
-  const leanTarget = clamp(-Math.atan((RACE.speed * RACE.speed * steerAt(RACE.distance + 2)) / 9.8) * 1.2, -0.85, 0.85);
-  RACE.lean = damp(RACE.lean, leanTarget, 0.26, dt);
+  /* ---------------- lean: the bend plus her own steering ---------------- */
+  RACE.steer = steerAt(RACE.distance + 2);
+  const roadLean = -Math.atan((RACE.speed * RACE.speed * RACE.steer) / 9.8) * 0.75;
+  const steerLean = -RACE.steerInput * (0.24 + 0.36 * sp0);
+  RACE.lean = damp(RACE.lean, clamp(roadLean + steerLean, -0.85, 0.85), 0.20, dt);
 
   /* --- sliding when she leans hard at speed -------------------------- */
   const slideTarget = (Math.abs(RACE.lean) > 0.40 && RACE.speed > 7) ? 1 : 0;
@@ -3805,17 +3883,19 @@ function stepRide(dt) {
   RACE.air = damp(RACE.air, RACE.airborne ? 1 : 0, RACE.airborne ? 0.09 : 0.15, dt);
 
   /* --- crouch when she gathers speed --------------------------------- */
-  const accel = (RACE.speed - RACE.prevSpeed) / Math.max(dt, 1e-4);
-  RACE.crouch = damp(RACE.crouch, clamp(accel / 5.5, 0, 1), 0.30, dt);
+  const a = (RACE.speed - RACE.prevSpeed) / Math.max(dt, 1e-4);
+  RACE.crouch = damp(RACE.crouch, clamp(a / 5.5, 0, 1), 0.30, dt);
 
   /* --- arms up once the finish line is close ------------------------- */
   const cheerTarget = (RACE.phase === 'ride' && FINISH_AT - RACE.distance < 26) ? 1 : 0;
   RACE.armsUp = damp(RACE.armsUp, cheerTarget, 0.55, dt);
 
+  /* ---------------- put her on the spline ---------------- */
   placePlayer(RACE.distance, RACE.lateral);
   playerGroup.position.y += RACE.hop;
   GAME.player.distance = RACE.distance;
   GAME.player.speed = RACE.speed;
+  GAME.player.lateralOffset = RACE.lateral;
 
   /* --- the sun's shadow box rides with her --------------------------- */
   sun.target.position.copy(playerGroup.position);
@@ -3824,7 +3904,7 @@ function stepRide(dt) {
   sun.updateMatrixWorld();
 
   /* the camera sits a little further back the faster she goes */
-  const sp = clamp(RACE.speed / 20, 0, 1);
+  const sp = clamp(RACE.speed / 24, 0, 1);
   CHASE.back = damp(CHASE.back, 4.7 + 0.7 * sp, 0.6, dt);
   CHASE.up = damp(CHASE.up, 2.15 + 0.12 * sp, 0.6, dt);
 
@@ -3832,6 +3912,26 @@ function stepRide(dt) {
   for (const k in POSE) POSE[k] = damp(POSE[k], TP[k], TAU[k], dt);
   applyPose();
   settleFeet(dt);
+  updateSpeedLabel();
+}
+
+/* --- the temporary speed read-out ------------------------------------ */
+function updateSpeedLabel() {
+  if (!SPEED_LABEL) return;
+  const kmh = Math.round(RACE.speed * KMH);
+  if (kmh !== shownKmh) {
+    shownKmh = kmh;
+    SPEED_LABEL.textContent = kmh + ' km/h';
+  }
+}
+
+/* --- the buzz of the grass comes through the camera too -------------- */
+function shakeCamera() {
+  if (RACE.buzz < 0.01) return;
+  const b = RACE.buzz;
+  camera.position.x += Math.sin(RACE.t * 63.0) * 0.035 * b;
+  camera.position.y += Math.sin(RACE.t * 91.0 + 1.7) * 0.030 * b;
+  camera.position.z += Math.sin(RACE.t * 77.0 + 3.1) * 0.035 * b;
 }
 
 /* --- what the pose should look like right now ------------------------ */
@@ -3855,7 +3955,10 @@ function poseTargets(dt) {
   RACE.sweep = sweep;
 
   /* how deep she sits: accelerating, fast, sliding, or mid-shove */
-  const ride = Math.min(1, 0.18 + 0.40 * RACE.crouch + 0.30 * sp) * glide
+  const tuck = RACE.tuck;
+  const buzz = RACE.buzz;
+  const buzzA = Math.sin(t * 47.0) * 0.6 + Math.sin(t * 70.0 + 1.1) * 0.4;
+  const ride = Math.min(1, 0.18 + 0.40 * RACE.crouch + 0.30 * sp + 0.40 * tuck) * glide
     + 0.55 * slide * glide;
   const crouchL = ride + 0.60 * out;              // the standing knee sinks
   const crouchR = ride + 0.10 * out;              // the pushing leg reaches down
@@ -3865,14 +3968,15 @@ function poseTargets(dt) {
   const flutter = Math.sin(t * 7.4) * 0.6 + Math.sin(t * 11.1 + 0.7) * 0.4;
 
   /* torso: leans into the turn, twists away on a slide, sits up to cheer */
-  TP.torsoX = 0.26 * crouch + 0.15 * out - 0.12 * air - 0.26 * up + 0.02 * bob * sp;
+  TP.torsoX = 0.26 * crouch + 0.15 * out - 0.12 * air - 0.26 * up + 0.02 * bob * sp
+    + 0.26 * tuck + 0.02 * buzzA * buzz;
   TP.torsoY = -lean * 0.26 - sgn(lean) * 0.55 * slide + 0.05 * out;
-  TP.torsoZ = lean * 0.95;
+  TP.torsoZ = lean * 0.95 + 0.030 * buzzA * buzz;
 
   /* head: looks into the corner, sits up straight for the finish */
-  TP.headX = -0.16 * crouch + 0.10 * air - 0.20 * up;
+  TP.headX = -0.16 * crouch + 0.10 * air - 0.20 * up + 0.14 * tuck;
   TP.headY = -lean * 0.45 + sgn(lean) * 0.30 * slide;
-  TP.headZ = -lean * 0.30;
+  TP.headZ = -lean * 0.30 - 0.035 * buzzA * buzz;
 
   /* legs: knees stay bent, tuck up in the air, straighten for the shove */
   TP.thighL = -0.56 * crouchL - 1.15 * air - 0.10 * up;
@@ -3884,11 +3988,11 @@ function poseTargets(dt) {
 
   /* arms: wide for balance, one up and one down through a carve,
      both to the sky at the finish */
-  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out;
-  TP.armLZ = -spread + lean * 0.32 - 2.15 * up + 0.05 * flutter * sp;
-  TP.armRZ = spread + lean * 0.32 + 2.15 * up - 0.05 * flutter * sp;
-  TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out;
-  TP.armRX = -0.22 * sp - 0.28 * air + 0.10 * up - 0.26 * out;
+  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck;
+  TP.armLZ = -spread + lean * 0.32 - 2.15 * up + 0.05 * flutter * sp + 0.05 * buzzA * buzz;
+  TP.armRZ = spread + lean * 0.32 + 2.15 * up - 0.05 * flutter * sp - 0.05 * buzzA * buzz;
+  TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out - 0.30 * tuck;
+  TP.armRX = -0.22 * sp - 0.28 * air + 0.10 * up - 0.26 * out - 0.30 * tuck;
   TP.armLY = -lean * 0.12;
   TP.armRY = -lean * 0.12;
   TP.foreL = 0.50 * sp + 0.30 * air - 0.30 * up + 0.12 * out;
@@ -3968,6 +4072,7 @@ function settleFeet(dt) {
 /* --- expose for the tooling and later parts --------------------------- */
 GAME.race = RACE;
 GAME.refs.rig = RIG;
+GAME.input = KEYS;                 // so tooling (and a later HUD) can drive her
 GAME.advanceRide = stepRide;
 
 console.log(
@@ -3992,6 +4097,7 @@ function update(dt) {
   // the race: motion, pose, then the camera that follows her
   stepRide(dt);
   placeChaseCamera();
+  shakeCamera();
 
   // keep the sky dome and the sun bloom centred on the viewer
   sky.position.copy(camera.position);
