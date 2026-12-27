@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 11</title>
+<title>Coastal Downhill — Part 12</title>
 <style>
   html, body {
     margin: 0;
@@ -4192,11 +4192,533 @@ console.log(
 })();
 
 /* ---------------------------------------------------------------------
+   5k. REN — the rival on the red longboard (Part 12)
+   ---------------------------------------------------------------------
+   Built the same way she was: capsules, spheres and boxes off a four-step
+   cel ramp, white hair over a purple-grey tee, dark pants, a red deck.
+   Her joints move in the same idiom — knees bent, chest folding into the
+   tuck, arms out for balance, board tipped up on its edge through the
+   bends — but she carries a quarter of the channels and no hair of her
+   own to swing.
+
+   She reads the road the way a racer would: nine metres of eyes, drifting
+   to the inside of the corner, braking off her grip limit into the
+   hairpins, breaking into a slide when the lean gets past 0.40 rad. On
+   top of that a mild rubber band pulls her back to the player when she
+   gets out to forty metres and eases off when she is close, so the duel
+   usually sits somewhere between ten and forty.
+
+   The gap is signed in metres (+ = Ren up the road) and the first time
+   the player goes past her, a past-ren event lands in the scoring queue.
+   ------------------------------------------------------------------ */
+const RENP = {
+  hair: 0xf4f6f9, hairShade: 0xd6dde8,
+  top: 0x6a5f84, topDark: 0x51486a, topLight: 0x847699,
+  pants: 0x22232e, pantsDark: 0x191a22,
+  skin: 0xf1cfb6, skinShade: 0xdeb69d,
+  shoe: 0x141519, sole: 0xd9dde3,
+  deck: 0xd62f2b, deckEdge: 0xa51f1c,
+  grip: 0x141414, truck: 0xc6ccd3, wheel: 0x2c3039, eye: 0x2b1d18
+};
+const RMAT = {
+  hair: toon(RENP.hair), hairShade: toon(RENP.hairShade),
+  top: toon(RENP.top), topDark: toon(RENP.topDark), topLight: toon(RENP.topLight),
+  pants: toon(RENP.pants), pantsDark: toon(RENP.pantsDark),
+  skin: toon(RENP.skin), skinShade: toon(RENP.skinShade),
+  shoe: toon(RENP.shoe), sole: toon(RENP.sole),
+  deck: toon(RENP.deck), deckEdge: toon(RENP.deckEdge),
+  grip: toon(RENP.grip), eye: toon(RENP.eye),
+  truck: new THREE.MeshStandardMaterial({ color: RENP.truck, metalness: 0.72, roughness: 0.32 }),
+  wheel: toon(RENP.wheel)
+};
+
+/* --- the red deck ---------------------------------------------------- */
+function buildRenBoard() {
+  const board = new THREE.Group();
+  board.name = 'renBoard';
+  const DECK_L = 1.06, DECK_W = 0.285, DECK_R = 0.12, DECK_T = 0.022;
+  const deckBottom = 0.088;
+
+  const shape = roundedDeckShape(DECK_W * 0.5, DECK_L * 0.5, DECK_R);
+  const deckGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: DECK_T, bevelEnabled: true, bevelSize: 0.007,
+    bevelThickness: 0.005, bevelSegments: 1, curveSegments: 5, steps: 1
+  });
+  deckGeo.rotateX(-Math.PI / 2);
+  deckGeo.translate(0, deckBottom, 0);
+  board.add(pMesh(deckGeo, RMAT.deck));
+
+  /* dark grip sheet, inset so the red edge still shows */
+  const gripShape = roundedDeckShape(DECK_W * 0.5 - 0.046, DECK_L * 0.5 - 0.050, DECK_R - 0.03);
+  const gripGeo = new THREE.ExtrudeGeometry(gripShape, {
+    depth: 0.005, bevelEnabled: false, curveSegments: 5, steps: 1
+  });
+  gripGeo.rotateX(-Math.PI / 2);
+  gripGeo.translate(0, deckBottom + DECK_T + 0.006, 0);
+  board.add(pMesh(gripGeo, RMAT.grip));
+
+  /* trucks and wheels, kept to the simple version of her sister's */
+  const axleGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.25, 8);
+  axleGeo.rotateZ(Math.PI / 2);
+  const wheelGeo = new THREE.CylinderGeometry(0.058, 0.058, 0.05, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+  for (const z of [-0.35, 0.35]) {
+    board.add(pMesh(new THREE.BoxGeometry(0.09, 0.05, 0.062), RMAT.truck, 0, deckBottom - 0.032, z));
+    board.add(pMesh(axleGeo, RMAT.truck, 0, deckBottom - 0.052, z));
+    for (const x of [-0.128, 0.128]) board.add(pMesh(wheelGeo, RMAT.wheel, x, 0.058, z));
+  }
+  board.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  board.userData.deckTop = deckBottom + DECK_T + 0.011;
+  return board;
+}
+
+/* --- the rider, in her sister's proportions but half the parts -------- */
+function buildRenRider() {
+  const root = new THREE.Group();
+  root.name = 'renRoot';
+  const parts = {};
+
+  function buildLeg(side) {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.105, 0.95, 0);
+
+    const thighPivot = new THREE.Group();
+    thighPivot.rotation.x = -0.18;
+    const thigh = capsuleMesh(0.079, 0.36, RMAT.pants);
+    thigh.position.set(0, -0.18, 0);
+    thighPivot.add(thigh);
+    leg.add(thighPivot);
+
+    const shin = new THREE.Group();
+    shin.position.set(0, -0.355, 0.05);
+    shin.rotation.x = 0.34;
+    const calf = capsuleMesh(0.068, 0.40, RMAT.pantsDark);
+    calf.position.set(0, -0.20, 0);
+    shin.add(calf);
+    const cuff = capsuleMesh(0.071, 0.07, RMAT.pants, 8);
+    cuff.position.set(0, -0.395, 0);
+    shin.add(cuff);
+
+    const foot = new THREE.Group();
+    foot.position.set(0, -0.445, 0.012);
+    foot.rotation.x = -(thighPivot.rotation.x + shin.rotation.x) + 0.04;
+    foot.rotation.y = side < 0 ? 1.28 : 0.98;
+    const shoe = boxMesh(0.118, 0.084, 0.258, RMAT.shoe);
+    shoe.position.set(0, 0.045, 0.012);
+    foot.add(shoe);
+    const sole = boxMesh(0.124, 0.021, 0.265, RMAT.sole);
+    sole.position.set(0, 0.009, 0.012);
+    foot.add(sole);
+    shin.add(foot);
+
+    leg.add(shin);
+    leg.userData.thigh = thighPivot;
+    leg.userData.shin = shin;
+    leg.userData.foot = foot;
+    leg.userData.sole = sole;
+    return leg;
+  }
+  parts.leftLeg = buildLeg(-1);
+  parts.rightLeg = buildLeg(1);
+  root.add(parts.leftLeg, parts.rightLeg);
+
+  /* hips in dark pants */
+  const hips = boxMesh(0.35, 0.24, 0.29, RMAT.pants);
+  hips.position.set(0, 0.92, 0);
+  root.add(hips);
+
+  /* torso: the purple-grey tee */
+  const torso = new THREE.Group();
+  torso.name = 'renTorso';
+  torso.position.set(0, 0.96, 0);
+  torso.rotation.x = 0.10;
+  root.add(torso);
+  parts.torso = torso;
+
+  const body = pMesh(new THREE.CylinderGeometry(0.205, 0.232, 0.43, 12, 1), RMAT.top, 0, 0.215, 0);
+  body.scale.z = 0.86;
+  torso.add(body);
+  const hem = pMesh(new THREE.CylinderGeometry(0.234, 0.234, 0.04, 12), RMAT.topDark, 0, 0.008, 0);
+  hem.scale.z = 0.86;
+  torso.add(hem);
+  const chest = pMesh(new THREE.CylinderGeometry(0.182, 0.205, 0.19, 12, 1, true), RMAT.topLight, 0, 0.30, 0);
+  chest.scale.z = 0.87;
+  torso.add(chest);
+  /* a thin collar and the neck above it */
+  torso.add(pMesh(new THREE.CylinderGeometry(0.098, 0.125, 0.08, 12, 1, true), RMAT.topDark, 0, 0.44, 0.005));
+  torso.add(pMesh(new THREE.CylinderGeometry(0.052, 0.058, 0.10, 10), RMAT.skinShade, 0, 0.47, 0));
+
+  /* head */
+  const head = new THREE.Group();
+  head.name = 'renHead';
+  head.position.set(0, 0.545, 0.005);
+  torso.add(head);
+  parts.head = head;
+
+  const skull = sphereMesh(0.185, RMAT.skin, 16, 12);
+  skull.scale.set(1, 1.03, 0.98);
+  head.add(skull);
+  const jaw = sphereMesh(0.135, RMAT.skin, 12, 10);
+  jaw.scale.set(0.94, 0.86, 0.95);
+  jaw.position.set(0, -0.085, 0.028);
+  head.add(jaw);
+  for (const sx of [-1, 1]) {
+    const eye = sphereMesh(0.040, RMAT.eye, 12, 10);
+    eye.scale.set(0.86, 1.18, 0.55);
+    eye.position.set(sx * 0.070, -0.022, 0.170);
+    head.add(eye);
+  }
+
+  /* white hair: a blunt bob, heavier at the back than her sister's */
+  const hair = new THREE.Group();
+  hair.name = 'renHair';
+  head.add(hair);
+  parts.hair = hair;
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.199, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.47),
+    RMAT.hair
+  );
+  cap.position.set(0, 0.012, -0.014);
+  cap.scale.set(1.02, 1.05, 1.03);
+  hair.add(cap);
+  const fringe = new THREE.Mesh(
+    new THREE.SphereGeometry(0.197, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.24),
+    RMAT.hairShade
+  );
+  fringe.position.set(0, 0.052, 0.006);
+  fringe.rotation.x = 0.10;
+  hair.add(fringe);
+  const back = sphereMesh(0.198, RMAT.hair, 16, 12);
+  back.scale.set(1.0, 0.98, 0.88);
+  back.position.set(0, -0.055, -0.072);
+  hair.add(back);
+  const nape = sphereMesh(0.152, RMAT.hairShade, 12, 10);
+  nape.scale.set(1.02, 0.7, 0.74);
+  nape.position.set(0, -0.155, -0.05);
+  hair.add(nape);
+  /* one short tail at the back, so she reads as someone else at a glance */
+  const tail = capsuleMesh(0.055, 0.24, RMAT.hair, 8);
+  tail.position.set(0, -0.20, -0.135);
+  tail.rotation.x = 0.42;
+  hair.add(tail);
+  parts.tail = tail;
+
+  /* arms: tee sleeve, bare forearm, closed hand */
+  function buildArm(side) {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.205, 0.37, 0);
+    const sleeve = capsuleMesh(0.062, 0.30, RMAT.top);
+    sleeve.position.set(0, -0.148, 0);
+    arm.add(sleeve);
+    const cuff = capsuleMesh(0.055, 0.05, RMAT.topDark, 8);
+    cuff.position.set(0, -0.285, 0);
+    arm.add(cuff);
+    const fore = new THREE.Group();
+    fore.position.set(0, -0.30, 0);
+    fore.rotation.x = -0.22;
+    const foreMesh = capsuleMesh(0.050, 0.27, RMAT.skin);
+    foreMesh.position.set(0, -0.135, 0);
+    fore.add(foreMesh);
+    const hand = sphereMesh(0.056, RMAT.skin, 10, 8);
+    hand.scale.set(1, 1.15, 0.9);
+    hand.position.set(0, -0.285, 0);
+    fore.add(hand);
+    arm.add(fore);
+    arm.userData.forearm = fore;
+    return arm;
+  }
+  parts.leftArm = buildArm(-1);
+  parts.rightArm = buildArm(1);
+  torso.add(parts.leftArm, parts.rightArm);
+
+  return { root, parts };
+}
+
+/* =====================================================================
+   assemble her, pose her, send her down the hill
+   ===================================================================== */
+const renGroup = new THREE.Group();
+renGroup.name = 'ren';
+
+const REN = {
+  group: renGroup,
+  parts: {},
+  root: null,
+  boardPivot: null,
+  distance: 0,
+  lateral: 0,
+  speed: 0,
+  prevSpeed: 0,
+  lean: 0,
+  slide: 0,
+  crouch: 0,
+  rub: 1,
+  gap: 5,
+  gapMin: 1e9,
+  gapMax: -1e9,
+  phase: 'ride',
+  mirror: null,
+  restY: 0,
+  deckTop: 0
+};
+
+(function assembleRen() {
+  const board = buildRenBoard();
+  const boardPivot = new THREE.Group();
+  boardPivot.position.set(0, 0.092, 0);
+  board.position.y = -0.092;
+  boardPivot.add(board);
+  renGroup.add(boardPivot);
+
+  const rider = buildRenRider();
+  renGroup.add(rider.root);
+
+  REN.parts = Object.assign({ board }, rider.parts);
+  REN.parts.root = rider.root;
+  REN.root = rider.root;
+  REN.boardPivot = boardPivot;
+  REN.deckTop = board.userData.deckTop;
+
+  /* the same soft-kneed stance her sister starts in */
+  rider.parts.torso.rotation.x = 0.10;
+  rider.parts.torso.rotation.y = 0;
+  rider.parts.head.rotation.y = 0;
+  rider.parts.leftArm.rotation.set(-0.30, 0, -0.42);
+  rider.parts.rightArm.rotation.set(0.12, 0, 0.42);
+
+  /* drop her until the soles meet the grip tape */
+  renGroup.updateMatrixWorld(true);
+  const footBox = new THREE.Box3().setFromObject(rider.root);
+  rider.root.position.y += board.userData.deckTop - footBox.min.y;
+  REN.restY = rider.root.position.y;
+
+  scene.add(renGroup);
+  renGroup.updateMatrixWorld(true);
+  REN.mirror = REFLECT.add(renGroup);
+})();
+
+/* --- the rules she rides by ------------------------------------------ */
+const REN_RULES = {
+  start: 5,               // metres up the road at the line
+  vMax: 33,               // m/s she will spend down a straight (111 km/h)
+  grip: 18,               // m/s² of lateral grip she dares to spend
+  gripFloor: 6.2,         // ...but she never parks it in a hairpin
+  lineGain: 85,           // metres of offset per rad/m of curvature
+  lineMax: 3.2,           // she stays inside the painted edge
+  lineTau: 0.55,          // how long she takes to commit to the line
+  look: 9,                // metres of eyes she reads the corner with
+  gapMid: 25,                // the gap the band pulls towards — held for any pace
+  gapGain: 0.012,            // how hard it pulls per metre of error
+  chaseMin: 0.60, chaseMax: 1.22,
+  accel: 1.6, brake: 4.5,   // m/s² — she winds up like her sister, but can scrub
+  leanTau: 0.22, slideTau: 0.30, crouchTau: 0.40
+};
+
+/* the pose channels — the same handful her sister uses, minus the frippery */
+const REN_TAU = {
+  torsoX: 0.16, torsoY: 0.18, torsoZ: 0.14,
+  headX: 0.20, headZ: 0.18,
+  armLX: 0.22, armRX: 0.22, armLZ: 0.20, armRZ: 0.20,
+  thighL: 0.18, thighR: 0.18, shinL: 0.18, shinR: 0.18,
+  boardZ: 0.16, boardY: 0.18
+};
+const REN_T = {};   // where the channels are heading
+const REN_P = {};   // where they are
+
+function poseRen(dt) {
+  const sp = clamp(REN.speed / 22, 0, 1);
+  const lean = REN.lean, slide = REN.slide, crouch = REN.crouch;
+  const T = REN_T;
+
+  T.torsoX = 0.10 + 0.30 * crouch + 0.10 * sp;
+  T.torsoY = -lean * 0.26 + sgn(lean) * 0.42 * slide;
+  T.torsoZ = lean * 0.95;
+  T.headX = -0.04 + 0.12 * crouch;
+  T.headZ = -lean * 0.30;
+  T.armLX = -0.30 + 0.10 * slide;
+  T.armRX = 0.12 - 0.10 * slide;
+  T.armLZ = -(0.42 + 0.16 * sp) + lean * 0.32;
+  T.armRZ = (0.42 + 0.16 * sp) + lean * 0.32;
+  T.thighL = -0.18 - 0.55 * crouch;
+  T.thighR = -0.18 - 0.50 * crouch;
+  T.shinL = 0.34 + 0.85 * crouch;
+  T.shinR = 0.34 + 0.80 * crouch;
+  T.boardZ = clamp(lean * 0.72, -0.45, 0.45);
+  T.boardY = -sgn(lean) * 0.38 * slide;
+
+  if (!REN.parts.torso) return;
+  const fresh = Object.keys(REN_P).length === 0;
+  for (const k in T) {
+    REN_P[k] = fresh ? T[k] : damp(REN_P[k], T[k], REN_TAU[k], dt);
+  }
+
+  const pt = REN.parts;
+  pt.torso.rotation.set(REN_P.torsoX, REN_P.torsoY, REN_P.torsoZ);
+  pt.head.rotation.set(REN_P.headX, 0, REN_P.headZ);
+  pt.leftArm.rotation.set(REN_P.armLX, 0, REN_P.armLZ);
+  pt.rightArm.rotation.set(REN_P.armRX, 0, REN_P.armRZ);
+  REN.boardPivot.rotation.set(0, REN_P.boardY, REN_P.boardZ);
+  pt.leftLeg.userData.thigh.rotation.x = REN_P.thighL;
+  pt.rightLeg.userData.thigh.rotation.x = REN_P.thighR;
+  pt.leftLeg.userData.shin.rotation.x = REN_P.shinL;
+  pt.rightLeg.userData.shin.rotation.x = REN_P.shinR;
+
+  /* her knees take up the crouch — drop the hips until the soles land */
+  REN.root.position.y = REN.restY;
+  renGroup.updateMatrixWorld(true);
+  const soleL = pt.leftLeg.userData.sole.getWorldPosition(_renV).y;
+  const soleR = pt.rightLeg.userData.sole.getWorldPosition(_renV2).y;
+  const sole = Math.min(soleL, soleR);
+  const deck = renGroup.position.y + REN.deckTop;
+  REN.root.position.y -= (sole - 0.011) - deck;
+}
+
+/* --- put her on the spline, tangent-aligned --------------------------- */
+const _renP = new THREE.Vector3();
+const _renT = new THREE.Vector3();
+const _renV = new THREE.Vector3();
+const _renV2 = new THREE.Vector3();
+
+function placeRen(distance, lateral) {
+  REN.distance = distance;
+  REN.lateral = lateral;
+  const p = getTrackPoint(distance, lateral, _renP);
+  const t = getTrackTangent(distance, _renT);
+  renGroup.position.set(p.x, p.y, p.z);
+  renGroup.rotation.y = Math.atan2(t.x, t.z);
+  REN.group = renGroup;
+}
+REN.place = placeRen;
+
+/* --- the duel: the signed gap, and the first pass --------------------- */
+const DUEL = {
+  gap: REN_RULES.start,     // + = Ren is up the road
+  renAhead: true,
+  pastRen: false,
+  passedAt: null,
+  events: [],
+  _listeners: [],
+  /* the scoring system hooks in here */
+  onPastRen(fn) {
+    if (typeof fn === 'function') this._listeners.push(fn);
+    return fn;
+  },
+  offPastRen(fn) {
+    const i = this._listeners.indexOf(fn);
+    if (i >= 0) this._listeners.splice(i, 1);
+  }
+};
+
+function firePastRen() {
+  const ev = {
+    type: 'past-ren',
+    time: RACE.t,
+    distance: RACE.distance,
+    ren: REN.distance,
+    gap: DUEL.gap
+  };
+  DUEL.pastRen = true;
+  DUEL.passedAt = ev;
+  DUEL.events.push(ev);
+  for (const fn of DUEL._listeners.slice()) fn(ev);
+  return ev;
+}
+
+function updateDuel(gap) {
+  const wasAhead = DUEL.renAhead;
+  DUEL.gap = gap;
+  DUEL.renAhead = gap > 0;
+  REN.gap = gap;
+  if (gap < REN.gapMin) REN.gapMin = gap;
+  if (gap > REN.gapMax) REN.gapMax = gap;
+  if (wasAhead && gap <= 0 && !DUEL.pastRen) firePastRen();
+}
+
+/* --- one frame of Ren ------------------------------------------------ */
+function stepRen(dt) {
+  const step = (dt > 0) ? dt : 0;          // a zero-length frame moves nobody
+
+  /* the line: drift towards the inside of the corner she is reading */
+  const coming = getCurvature(REN.distance + REN_RULES.look);
+  const line = clamp(coming * REN_RULES.lineGain, -REN_RULES.lineMax, REN_RULES.lineMax);
+  const latPrev = REN.lateral;
+  REN.lateral = damp(REN.lateral, line, REN_RULES.lineTau, step);
+  const latRate = (REN.lateral - latPrev) / Math.max(step, 1e-4);
+
+  /* the speed: her grip into what is coming, then the rubber band */
+  const kNow = Math.abs(getCurvature(REN.distance + REN_RULES.look * 0.6));
+  const corner = Math.max(REN_RULES.gripFloor, Math.sqrt(REN_RULES.grip / Math.max(kNow, 1e-4)));
+  const gap = REN.distance - RACE.distance;
+  /* the band: her own pace inside it, a push when the player closes, a cruise
+     when she has opened it up — so the duel lives between ten and forty */
+  const chase = clamp(1 + (REN_RULES.gapMid - gap) * REN_RULES.gapGain,
+    REN_RULES.chaseMin, REN_RULES.chaseMax);
+  REN.rub = chase;
+  /* she rides the player's pace through the band, her grip caps her, and her
+     own top end is the last word */
+  let target = Math.min(Math.max(RACE.speed, 3) * chase, REN_RULES.vMax, corner);
+
+  /* once the player is home, Ren still has a stage to ride out */
+  if (RACE.distance > FINISH_AT - 2) {
+    const toLine = Math.max(0, FINISH_AT - REN.distance);
+    target = Math.min(corner, REN_RULES.vMax, 5 + toLine * 0.55);
+  }
+  /* the last twenty metres: she rolls to a stop on the line, like her sister */
+  if (REN.phase === 'ride' && FINISH_AT - REN.distance < 20) REN.phase = 'finish';
+  if (REN.phase === 'finish') {
+    target = Math.min(target, Math.max(0, (FINISH_AT - REN.distance) * 0.6));
+  }
+  REN.prevSpeed = REN.speed;
+  const dv = target - REN.speed;
+  const rate = (dv > 0 ? REN_RULES.accel : REN_RULES.brake) * step;
+  REN.speed += clamp(dv, -rate, rate);
+  REN.distance = Math.min(FINISH_AT, REN.distance + REN.speed * step);
+
+  /* the lean: the bend under her wheels, plus her own drift */
+  const steer = steerAt(REN.distance + 2);
+  const bendLean = -Math.atan((REN.speed * REN.speed * steer) / 9.8) * 0.75;
+  const driftLean = clamp(latRate / 2.2, -1, 1) * 0.22;
+  REN.lean = damp(REN.lean, clamp(bendLean + driftLean, -0.80, 0.80), REN_RULES.leanTau, step);
+  REN.slide = damp(REN.slide, (Math.abs(REN.lean) > 0.40 && REN.speed > 7) ? 1 : 0, REN_RULES.slideTau, step);
+  REN.crouch = damp(REN.crouch, clamp(REN.speed / 24, 0, 1), REN_RULES.crouchTau, step);
+
+  /* the duel bookkeeping comes before she is moved, using the true gap */
+  updateDuel(gap);
+
+  placeRen(REN.distance, REN.lateral);
+  poseRen(step);
+
+  /* her puddle reflection, on the same rig as her sister's */
+  if (REN.mirror) REFLECT.sync(renGroup, REN.mirror);
+}
+
+/* --- start her five metres up the road -------------------------------- */
+REN.distance = PLAYER.distance + REN_RULES.start;
+REN.speed = RACE ? RACE.speed : 6.39;
+REN.prevSpeed = REN.speed;
+placeRen(REN.distance, REN.lateral);
+poseRen(1 / 60);
+DUEL.gap = REN.distance - PLAYER.distance;
+DUEL.renAhead = DUEL.gap > 0;
+
+GAME.ren = REN;
+GAME.duel = DUEL;
+GAME.stepRen = stepRen;
+GAME.renRules = REN_RULES;
+
+console.log(
+  '[ren] white-haired rival on a red deck · starts ' + REN_RULES.start + ' m up the road · ' +
+  'rubber band ' + Math.round(REN_RULES.chaseMin * 100 - 100) + '%/+' + Math.round(REN_RULES.chaseMax * 100 - 100) + '% around a ' + REN_RULES.gapMid + ' m gap · ' +
+  'grip ' + REN_RULES.grip + ' m/s²'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
   // the race: motion, pose, then the camera that follows her
   stepRide(dt);
+  stepRen(dt);                   // Part 12: the rival on the red deck
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
