@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 10</title>
+<title>Coastal Downhill — Part 11</title>
 <style>
   html, body {
     margin: 0;
@@ -3588,24 +3588,137 @@ placePlayer(PLAYER.distance, 0);
 GAME.player.distance = PLAYER.distance;
 
 /* ---------------------------------------------------------------------
-   the camera rides behind her — her back to the lens, the road ahead
+   5i-b. THE CHASE CAMERA (Part 11) — the rig the game ships with
+   ---------------------------------------------------------------------
+   Seven and a half metres up the road behind her, three point one in the
+   air, aimed fourteen metres further on. The lens trails her line with a
+   little lag, banks into the bends off the road's own curvature plus her
+   steering (up to 18°), opens from 62° to 78° as she winds up towards
+   100 km/h, and shivers — barely at speed, properly on the verge.
+
+   The aim point is lifted by whatever the road drops away over those
+   fourteen metres, so the barrel stays near level on any grade and the
+   horizon stays high in the frame: she rides the lower third of the
+   screen with half of it sky, and in a hairpin the whole horizon leans.
    ------------------------------------------------------------------ */
-const CHASE = { back: 4.8, up: 2.20, side: 0.95, lookAhead: 15, lookUp: 1.15 };
-const chaseLook = new THREE.Vector3();
-const chaseTan = new THREE.Vector3();
-function placeChaseCamera() {
-  getTrackTangent(PLAYER.distance, chaseTan);
-  /* a touch off her right shoulder, so the stance reads */
-  camera.position.set(
-    playerGroup.position.x - chaseTan.x * CHASE.back + chaseTan.z * CHASE.side,
-    playerGroup.position.y + CHASE.up,
-    playerGroup.position.z - chaseTan.z * CHASE.back - chaseTan.x * CHASE.side
-  );
-  getTrackPoint(PLAYER.distance + CHASE.lookAhead, 0, chaseLook);
-  camera.lookAt(chaseLook.x, chaseLook.y + CHASE.lookUp, chaseLook.z);
+const DEG = Math.PI / 180;
+const CHASE = {
+  back: 7.5,             // metres up the road behind her
+  up: 3.1,               // metres above the tarmac she is riding
+  ahead: 14,             // where the lens is pointed, from her
+  lift: 3.1,             // ...that high over the road, so the barrel sits level
+  fall: 0.85,            // how much of the falling road ahead we aim over
+  clear: 0.7,            // the least air under the lens before the guard lifts it
+  fovLow: 62, fovHigh: 78,
+  fovFrom: 23, fovTo: 100,                 // km/h — her start and her ceiling
+  pitchDown: -8 * DEG, pitchUp: 14 * DEG,  // a guard on the aim, not a style
+  rollMax: 18 * DEG,
+  rollBend: 0.30,        // rad of bank per rad of lateral acceleration
+  rollSteer: 0.13,       // ...plus this much at full lock, at speed
+  latTau: 0.26, latTauFast: 0.15,          // the lag on her line, tighter with speed
+  pitchTau: 0.35, rollTau: 0.30, fovTau: 0.45,
+  vibSpeed: 0.009,       // metres of shimmer at the top end
+  vibGrass: 0.032,       // ...and on the verge
+  rollSign: -1           // which way a positive bank turns the frame
+};
+const CAM = {
+  lat: 0, y: 0, pitch: 0, yaw: 0, roll: 0, fov: CHASE.fovLow, vib: 0,
+  snap: true, at: -999
+};
+camera.rotation.order = 'YXZ';
+
+const _camAnchor = new THREE.Vector3();
+const _camAim = new THREE.Vector3();
+const _camRoad = new THREE.Vector3();
+const _camTan = new THREE.Vector3();
+
+/* the point up the road behind her — off the line before the start */
+function cameraAnchor(distance, lateral, out) {
+  const s = distance - CHASE.back;
+  if (s >= 0) return getTrackPoint(s, lateral, out);
+  getTrackPoint(0, lateral, out);
+  getTrackTangent(0, _camTan);
+  return out.addScaledVector(_camTan, s);      // s < 0: step back off the start line
 }
+
+/* the whole rig, once a frame */
+function placeChaseCamera(dt) {
+  const step = (dt > 0) ? dt : 1 / 60;
+  /* snap on the first frame, and after any jump (a tooling fast-forward) */
+  const snap = CAM.snap || Math.abs(RACE.distance - CAM.at) > 2.0;
+  const speed = RACE.speed;
+  const sp = clamp(speed / V_MAX, 0, 1);
+  const sp0 = clamp(speed / 18, 0, 1);
+  const kmh = speed * KMH;
+
+  /* --- her line, with the lens trailing it ---------------------------- */
+  const latTau = CHASE.latTau + (CHASE.latTauFast - CHASE.latTau) * sp;
+  CAM.lat = snap ? RACE.lateral : damp(CAM.lat, RACE.lateral, latTau, step);
+
+  const road = getTrackPoint(RACE.distance, CAM.lat, _camRoad);
+  cameraAnchor(RACE.distance, CAM.lat, _camAnchor);
+  const yTarget = Math.max(road.y + CHASE.up, _camAnchor.y + CHASE.clear);
+  CAM.y = yTarget;        // no lag on the height: she must sit 3.1 m under the lens
+
+  /* --- the point she is pointed at ------------------------------------ */
+  const aheadAt = Math.min(RACE.distance + CHASE.ahead, TRACK.length - 0.5);
+  const aim = getTrackPoint(aheadAt, CAM.lat, _camAim);
+  const fall = road.y - aim.y;                  // > 0 when the road drops away
+  aim.y += CHASE.lift + fall * CHASE.fall;
+
+  const flat = Math.max(0.5, Math.hypot(aim.x - _camAnchor.x, aim.z - _camAnchor.z));
+  const pitchT = clamp(Math.atan2(aim.y - CAM.y, flat), CHASE.pitchDown, CHASE.pitchUp);
+  CAM.pitch = snap ? pitchT : damp(CAM.pitch, pitchT, CHASE.pitchTau, step);
+  CAM.yaw = Math.atan2(aim.x - _camAnchor.x, aim.z - _camAnchor.z);
+
+  /* --- the bank: the bend under her wheels plus her own steering ------- */
+  const kappa = getCurvature(RACE.distance + 2);        // + turns right
+  const steerRight = -RACE.steerInput;                  // + = the right arrow
+  const bankT = clamp(
+    CHASE.rollBend * Math.atan2(speed * speed * kappa, 9.81) +
+    CHASE.rollSteer * steerRight * (0.45 + 0.55 * sp0),
+    -CHASE.rollMax, CHASE.rollMax);
+  CAM.roll = clamp(snap ? bankT : damp(CAM.roll, bankT, CHASE.rollTau, step),
+    -CHASE.rollMax, CHASE.rollMax);
+
+  /* --- the speed opens the lens --------------------------------------- */
+  const fovT = CHASE.fovLow + (CHASE.fovHigh - CHASE.fovLow) *
+    clamp((kmh - CHASE.fovFrom) / (CHASE.fovTo - CHASE.fovFrom), 0, 1);
+  CAM.fov = snap ? fovT : damp(CAM.fov, fovT, CHASE.fovTau, step);
+  if (Math.abs(camera.fov - CAM.fov) > 0.005) {
+    camera.fov = CAM.fov;
+    camera.updateProjectionMatrix();
+  }
+
+  /* --- put it there --------------------------------------------------- */
+  camera.position.set(_camAnchor.x, CAM.y, _camAnchor.z);
+  const cp = Math.cos(CAM.pitch);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(
+    camera.position.x + Math.sin(CAM.yaw) * cp,
+    camera.position.y + Math.sin(CAM.pitch),
+    camera.position.z + Math.cos(CAM.yaw) * cp
+  );
+  if (CAM.roll !== 0) camera.rotateZ(CHASE.rollSign * CAM.roll);
+
+  /* --- the shiver: almost nothing at speed, a real rattle on the verge - */
+  CAM.vib = CHASE.vibSpeed * sp * sp + CHASE.vibGrass * RACE.grass;
+  if (CAM.vib > 1e-4) {
+    const t = RACE.t;
+    const n1 = Math.sin(t * 61.7) * 0.6 + Math.sin(t * 97.3 + 1.3) * 0.4;
+    const n2 = Math.sin(t * 53.1 + 2.2) * 0.6 + Math.sin(t * 89.7 + 0.4) * 0.4;
+    camera.translateX(n1 * CAM.vib);
+    camera.translateY(n2 * CAM.vib);
+    camera.rotateZ(n1 * CAM.vib * 0.05);
+  }
+
+  CAM.snap = false;
+  CAM.at = RACE.distance;
+  camera.updateMatrixWorld(true);
+}
+
 PLAYER.placeCamera = placeChaseCamera;
-placeChaseCamera();
+GAME.cameraRig = CAM;
 
 /* mirrored copy for the wet road (Part 7 rig) */
 PLAYER.mirror = REFLECT.add(playerGroup);
@@ -3620,7 +3733,7 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
-   5j. THE RIDE — motion model + pose blender (Parts 9–10)
+   5j. THE RIDE — motion model + pose blender (Part 9)
    ---------------------------------------------------------------------
    She shoves off with one foot for the first three seconds, then rolls
    the coast road: knees bent, leaning into every bend, arms out for
@@ -3815,7 +3928,9 @@ function stepRide(dt) {
   }
 
   /* ---------------- the rider's hands ---------------- */
-  const steerIn = (KEYS.right ? 1 : 0) - (KEYS.left ? 1 : 0);
+  /* +1 = the left arrow. She rolls to +lateral (which is the road's right)
+     and leans negative there, so one sign serves travel, lean and board. */
+  const steerIn = (KEYS.left ? 1 : 0) - (KEYS.right ? 1 : 0);
   RACE.steerInput = damp(RACE.steerInput, steerIn, 0.10, dt);
   RACE.tuck = damp(RACE.tuck, KEYS.up ? 1 : 0, 0.22, dt);
 
@@ -3903,11 +4018,6 @@ function stepRide(dt) {
   sun.target.updateMatrixWorld();
   sun.updateMatrixWorld();
 
-  /* the camera sits a little further back the faster she goes */
-  const sp = clamp(RACE.speed / 24, 0, 1);
-  CHASE.back = damp(CHASE.back, 4.7 + 0.7 * sp, 0.6, dt);
-  CHASE.up = damp(CHASE.up, 2.15 + 0.12 * sp, 0.6, dt);
-
   poseTargets(dt);
   for (const k in POSE) POSE[k] = damp(POSE[k], TP[k], TAU[k], dt);
   applyPose();
@@ -3923,15 +4033,6 @@ function updateSpeedLabel() {
     shownKmh = kmh;
     SPEED_LABEL.textContent = kmh + ' km/h';
   }
-}
-
-/* --- the buzz of the grass comes through the camera too -------------- */
-function shakeCamera() {
-  if (RACE.buzz < 0.01) return;
-  const b = RACE.buzz;
-  camera.position.x += Math.sin(RACE.t * 63.0) * 0.035 * b;
-  camera.position.y += Math.sin(RACE.t * 91.0 + 1.7) * 0.030 * b;
-  camera.position.z += Math.sin(RACE.t * 77.0 + 3.1) * 0.035 * b;
 }
 
 /* --- what the pose should look like right now ------------------------ */
@@ -4096,8 +4197,7 @@ console.log(
 function update(dt) {
   // the race: motion, pose, then the camera that follows her
   stepRide(dt);
-  placeChaseCamera();
-  shakeCamera();
+  placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
   sky.position.copy(camera.position);
