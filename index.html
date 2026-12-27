@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 1</title>
+<title>Coastal Downhill — Part 2</title>
 <style>
   html, body {
     margin: 0;
@@ -144,6 +144,13 @@ window.GAME = GAME;
 
 const SET = GAME.settings;
 SET.sunDirection = new THREE.Vector3(SET.sunDirection.x, SET.sunDirection.y, SET.sunDirection.z).normalize();
+
+/* ---------------------------------------------------------------------
+   1b. SMALL MATH HELPERS (shared by every later system)
+   ------------------------------------------------------------------ */
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 /* ---------------------------------------------------------------------
    2. RENDERER
@@ -371,15 +378,552 @@ sunGlow.renderOrder = -90;
 scene.add(sunGlow);
 
 /* ---------------------------------------------------------------------
-   4. UPDATE + RENDER LOOP
+   4. TRACK SYSTEM
+   ---------------------------------------------------------------------
+   A deterministic CatmullRomCurve3 road, roughly 1850 m long and 140 m
+   lower at the finish:
+
+     start straight → gentle right bend → left hairpin → S curves →
+     jump straight → right hairpin → left hairpin → final straight
+
+   The road mesh is a ribbon swept along arc-length samples of the
+   spline. Every later system (riders, camera, HUD) reads the road
+   through these helpers:
+
+     getTrackPoint(distance, lateralOffset) → Vector3 on the road
+     getTrackTangent(distance)              → unit forward vector
+     getCurvature(distance)                 → signed 1/m (+ = right)
+
+   `distance` is metres along the spline, `lateralOffset` is metres to
+   the right of the centre line (negative = sea side later on).
+   ------------------------------------------------------------------ */
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+const TRACK_TARGET_LENGTH = 1850;   // metres of spline
+const TRACK_DESCENT = 140;          // metres dropped from start to finish
+const TRACK_START_HEIGHT = 170;     // y of the first control point
+const ROAD_HALF_WIDTH = 4.5;        // 9 m wide road
+const SHOULDER_WIDTH = 1.9;
+
+/* tiny deterministic RNG — used only for texture grain */
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const trackRng = mulberry32(0x7A1C0FFE);
+
+/* --- the stage plan. angle is in degrees, positive turns right ------ */
+const TRACK_PLAN = [
+  { type: 'straight', len: 170, label: 'start straight' },
+  { type: 'arc', angle: 40, radius: 200, label: 'gentle right bend' },
+  { type: 'straight', len: 60 },
+  { type: 'arc', angle: -170, radius: 30, label: 'left hairpin' },
+  { type: 'straight', len: 90 },
+  { type: 'arc', angle: 55, radius: 80, label: 'S curve right' },
+  { type: 'arc', angle: -65, radius: 70, label: 'S curve left' },
+  { type: 'arc', angle: 50, radius: 90, label: 'S curve right 2' },
+  { type: 'straight', len: 70 },
+  { type: 'straight', len: 150, label: 'jump straight', jump: true },
+  { type: 'arc', angle: 155, radius: 34, label: 'right hairpin' },
+  { type: 'straight', len: 80 },
+  { type: 'arc', angle: -165, radius: 32, label: 'left hairpin 2' },
+  { type: 'straight', len: 100 },
+  { type: 'arc', angle: 140, radius: 30, label: 'final hairpin' },
+  { type: 'straight', len: 60 },
+  { type: 'straight', len: 330, label: 'final straight' }
+];
+
+const TRACK = {
+  curve: null,
+  length: 0,
+  step: 0,
+  count: 0,
+  pos: [], tan: [], right: [], up: [], kappa: [],
+  roadHalfWidth: ROAD_HALF_WIDTH,
+  roadWidth: ROAD_HALF_WIDTH * 2,
+  shoulderWidth: SHOULDER_WIDTH,
+  descent: TRACK_DESCENT,
+  startHeight: TRACK_START_HEIGHT,
+  startDistance: 0,
+  finishDistance: 0,
+  scale: 1,
+  segments: [],
+  features: {}
+};
+GAME.track = TRACK;
+
+function segmentPlanLength(seg, k) {
+  return seg.type === 'arc'
+    ? k * seg.radius * Math.abs(seg.angle) * Math.PI / 180
+    : k * seg.len;
+}
+function totalPlanLength(k) {
+  let total = 0;
+  for (let i = 0; i < TRACK_PLAN.length; i++) total += segmentPlanLength(TRACK_PLAN[i], k);
+  return total;
+}
+
+/* --- walk the plan and emit control points --------------------------- */
+function buildTrackPoints(k) {
+  const total = totalPlanLength(k);
+
+  // where does the jump straight sit along the stage (0..1)?
+  let jumpCentreF = 0.5;
+  {
+    const unscaled = totalPlanLength(1);
+    let acc = 0;
+    for (const seg of TRACK_PLAN) {
+      const L = segmentPlanLength(seg, 1);
+      if (seg.jump) jumpCentreF = (acc + L * 0.5) / unscaled;
+      acc += L;
+    }
+  }
+
+  const elevation = (planDist) => {
+    const f = clamp(planDist / total, 0, 1);
+    let y = TRACK_START_HEIGHT - TRACK_DESCENT * f;
+    // long rolling hills + finer ripples (both pinned to zero at the ends)
+    y += Math.sin(f * Math.PI * 6) * 4.0 * Math.sin(f * Math.PI);
+    y += Math.sin(f * Math.PI * 13) * 1.6 * Math.sin(f * Math.PI);
+    // small crest across the jump straight
+    y += 3.4 * Math.exp(-Math.pow((f - jumpCentreF) / 0.02, 2));
+    return y;
+  };
+
+  const pts = [];
+  const segments = [];
+  let x = 0, z = 0, heading = 0, travelled = 0;
+
+  const push = () => pts.push(new THREE.Vector3(x, elevation(travelled), z));
+  push();
+
+  for (const seg of TRACK_PLAN) {
+    const segStart = travelled;
+    if (seg.type === 'straight') {
+      const L = k * seg.len;
+      const steps = Math.max(1, Math.round(L / 14));
+      const stepLen = L / steps;
+      for (let i = 0; i < steps; i++) {
+        x += Math.sin(heading) * stepLen;
+        z -= Math.cos(heading) * stepLen;
+        travelled += stepLen;
+        push();
+      }
+    } else {
+      const angle = seg.angle * Math.PI / 180;
+      const R = k * seg.radius;
+      const L = R * Math.abs(angle);
+      const steps = Math.max(4, Math.round(L / 5));
+      const dHead = angle / steps;
+      const stepLen = L / steps;
+      for (let i = 0; i < steps; i++) {
+        heading += dHead * 0.5;
+        x += Math.sin(heading) * stepLen;
+        z -= Math.cos(heading) * stepLen;
+        heading += dHead * 0.5;
+        travelled += stepLen;
+        push();
+      }
+    }
+    segments.push({ label: seg.label || seg.type, jump: !!seg.jump, start: segStart, end: travelled });
+  }
+  return { pts, segments, total };
+}
+
+/* --- fit the plan scale so the spline lands on the target length ----- */
+let trackFit = null;
+{
+  let k = 1;
+  for (let iter = 0; iter < 8; iter++) {
+    const built = buildTrackPoints(k);
+    const curve = new THREE.CatmullRomCurve3(built.pts, false, 'centripetal', 0.5);
+    curve.arcLengthDivisions = 6000;
+    const len = curve.getLength();
+    trackFit = { built, curve, len, k };
+    if (Math.abs(len - TRACK_TARGET_LENGTH) < 1.5) break;
+    k *= TRACK_TARGET_LENGTH / len;
+  }
+}
+TRACK.curve = trackFit.curve;
+TRACK.length = trackFit.len;
+TRACK.scale = trackFit.k;
+TRACK.finishDistance = TRACK.length;
+
+/* --- arc-length frames along the finished spline --------------------- */
+{
+  const N = Math.round(TRACK.length / 1.5);   // ~1.5 m between frames
+  TRACK.count = N;
+  TRACK.step = TRACK.length / N;
+
+  const rawKappa = new Float64Array(N + 1);
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    const p = TRACK.curve.getPointAt(u);
+    const t = TRACK.curve.getTangentAt(u).normalize();
+    const r = new THREE.Vector3().crossVectors(t, WORLD_UP).normalize();
+    const up = new THREE.Vector3().crossVectors(r, t).normalize();
+    TRACK.pos.push(p);
+    TRACK.tan.push(t);
+    TRACK.right.push(r);
+    TRACK.up.push(up);
+  }
+  for (let i = 0; i <= N; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(N, i + 1);
+    const ds = TRACK.pos[a].distanceTo(TRACK.pos[b]) || 1;
+    rawKappa[i] = TRACK.tan[b].clone().sub(TRACK.tan[a]).dot(TRACK.right[i]) / ds;
+  }
+  // gentle smoothing so curvature reads cleanly for the camera / AI later
+  for (let i = 0; i <= N; i++) {
+    let sum = 0, n = 0;
+    for (let j = -4; j <= 4; j++) {
+      const idx = i + j;
+      if (idx < 0 || idx > N) continue;
+      sum += rawKappa[idx]; n++;
+    }
+    TRACK.kappa.push(sum / n);
+  }
+
+  // convert plan positions of each segment into spline distances
+  const distScale = TRACK.length / trackFit.built.total;
+  TRACK.segments = trackFit.built.segments.map((s) => ({
+    label: s.label,
+    jump: s.jump,
+    start: s.start * distScale,
+    end: s.end * distScale
+  }));
+  for (const s of TRACK.segments) {
+    if (!TRACK.features[s.label]) TRACK.features[s.label] = { start: s.start, end: s.end };
+    if (s.jump) TRACK.features.jump = { start: s.start, end: s.end };
+  }
+  TRACK.features.startStraight = TRACK.features['start straight'];
+  TRACK.features.finalStraight = TRACK.features['final straight'];
+}
+
+/* ---------------------------------------------------------------------
+   4a. TRACK HELPERS — the only API later parts need
+   ------------------------------------------------------------------ */
+const _trackTmp = new THREE.Vector3();
+
+function trackFrameIndex(distance) {
+  const x = clamp(distance / TRACK.step, 0, TRACK.count - 1e-6);
+  const i = Math.floor(x);
+  return { i, f: x - i, j: Math.min(i + 1, TRACK.count) };
+}
+
+/** Point on the road: distance along the spline + lateral offset (metres, +right). */
+function getTrackPoint(distance, lateralOffset = 0, target = new THREE.Vector3()) {
+  const { i, f, j } = trackFrameIndex(distance);
+  target.copy(TRACK.pos[i]).lerp(TRACK.pos[j], f);
+  if (lateralOffset !== 0) {
+    _trackTmp.copy(TRACK.right[i]).lerp(TRACK.right[j], f).normalize();
+    target.addScaledVector(_trackTmp, lateralOffset);
+  }
+  return target;
+}
+
+/** Unit forward direction of the road at a given distance. */
+function getTrackTangent(distance, target = new THREE.Vector3()) {
+  const { i, f, j } = trackFrameIndex(distance);
+  return target.copy(TRACK.tan[i]).lerp(TRACK.tan[j], f).normalize();
+}
+
+/** Unit right direction of the road at a given distance. */
+function getTrackRight(distance, target = new THREE.Vector3()) {
+  const { i, f, j } = trackFrameIndex(distance);
+  return target.copy(TRACK.right[i]).lerp(TRACK.right[j], f).normalize();
+}
+
+/** Unit up direction of the road surface at a given distance. */
+function getTrackUp(distance, target = new THREE.Vector3()) {
+  const { i, f, j } = trackFrameIndex(distance);
+  return target.copy(TRACK.up[i]).lerp(TRACK.up[j], f).normalize();
+}
+
+/** Signed curvature in 1/m (+ turns right, − turns left). */
+function getCurvature(distance) {
+  const { i, f, j } = trackFrameIndex(distance);
+  return lerp(TRACK.kappa[i], TRACK.kappa[j], f);
+}
+
+TRACK.getPoint = getTrackPoint;
+TRACK.getTangent = getTrackTangent;
+TRACK.getRight = getTrackRight;
+TRACK.getUp = getTrackUp;
+TRACK.getCurvature = getCurvature;
+
+/* ---------------------------------------------------------------------
+   4b. ROAD SURFACE — procedural asphalt, shoulder and line textures
+   ------------------------------------------------------------------ */
+function canvasTexture(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeAsphaltTexture() {
+  return canvasTexture(512, 512, (g, W, H) => {
+    g.fillStyle = '#232529';
+    g.fillRect(0, 0, W, H);
+
+    // fine aggregate
+    for (let i = 0; i < 26000; i++) {
+      const v = 24 + Math.floor(trackRng() * 62);
+      g.fillStyle = 'rgba(' + v + ',' + (v + 2) + ',' + (v + 6) + ',' + (0.1 + trackRng() * 0.3).toFixed(2) + ')';
+      g.fillRect(trackRng() * W, trackRng() * H, 1 + trackRng() * 2, 1 + trackRng() * 2);
+    }
+
+    // subtle streaks running down the road (the texture V axis is length)
+    for (let i = 0; i < 110; i++) {
+      const x = trackRng() * W;
+      const w = 1 + trackRng() * 16;
+      const h = 80 + trackRng() * 420;
+      const y = trackRng() * H;
+      const grd = g.createLinearGradient(0, y, 0, y + h);
+      grd.addColorStop(0, 'rgba(168,184,204,0)');
+      grd.addColorStop(0.5, 'rgba(168,184,204,' + (0.02 + trackRng() * 0.05).toFixed(3) + ')');
+      grd.addColorStop(1, 'rgba(168,184,204,0)');
+      g.fillStyle = grd;
+      g.fillRect(x, y, w, h);
+    }
+
+    // faint polished tyre lanes
+    [0.3, 0.7].forEach((u) => {
+      const grd = g.createLinearGradient((u - 0.11) * W, 0, (u + 0.11) * W, 0);
+      grd.addColorStop(0, 'rgba(10,12,16,0)');
+      grd.addColorStop(0.5, 'rgba(10,12,16,.20)');
+      grd.addColorStop(1, 'rgba(10,12,16,0)');
+      g.fillStyle = grd;
+      g.fillRect((u - 0.11) * W, 0, 0.22 * W, H);
+    });
+
+    // repairs / patches
+    for (let i = 0; i < 26; i++) {
+      const x = trackRng() * W, y = trackRng() * H;
+      const rx = 16 + trackRng() * 70, ry = 25 + trackRng() * 120;
+      g.save();
+      g.translate(x, y);
+      g.scale(1, ry / rx);
+      const grd = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+      grd.addColorStop(0, 'rgba(90,96,108,.13)');
+      grd.addColorStop(1, 'rgba(90,96,108,0)');
+      g.fillStyle = grd;
+      g.beginPath();
+      g.arc(0, 0, rx, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+
+    // hairline cracks
+    g.strokeStyle = 'rgba(12,14,18,.42)';
+    g.lineWidth = 1.2;
+    for (let i = 0; i < 14; i++) {
+      let x = trackRng() * W, y = trackRng() * H;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        x += (trackRng() - 0.5) * 28;
+        y += trackRng() * 40;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+  });
+}
+
+function makeShoulderTexture() {
+  return canvasTexture(256, 256, (g, W, H) => {
+    g.fillStyle = '#8a8880';
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 12000; i++) {
+      const v = 70 + Math.floor(trackRng() * 100);
+      g.fillStyle = 'rgba(' + v + ',' + (v - 2) + ',' + (v - 8) + ',' + (0.12 + trackRng() * 0.4).toFixed(2) + ')';
+      g.fillRect(trackRng() * W, trackRng() * H, 1 + trackRng() * 3, 1 + trackRng() * 3);
+    }
+    for (let i = 0; i < 40; i++) {
+      const x = trackRng() * W, y = trackRng() * H, r = 6 + trackRng() * 30;
+      const grd = g.createRadialGradient(x, y, 0, x, y, r);
+      grd.addColorStop(0, 'rgba(52,52,48,.2)');
+      grd.addColorStop(1, 'rgba(52,52,48,0)');
+      g.fillStyle = grd;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+}
+
+/* --- sweep a cross-section along the spline -------------------------- */
+function buildTrackRibbon(crossSection, material, opts = {}) {
+  const vScale = opts.vScale || 18;
+  const rows = crossSection.length;
+  const frames = TRACK.count + 1;
+  const positions = new Float32Array(frames * rows * 3);
+  const uvs = new Float32Array(frames * rows * 2);
+  const indices = [];
+  const v = new THREE.Vector3();
+
+  for (let i = 0; i < frames; i++) {
+    const s = i * TRACK.step;
+    for (let r = 0; r < rows; r++) {
+      const k = i * rows + r;
+      v.copy(TRACK.pos[i])
+        .addScaledVector(TRACK.right[i], crossSection[r].lat)
+        .addScaledVector(TRACK.up[i], crossSection[r].y);
+      positions[k * 3] = v.x;
+      positions[k * 3 + 1] = v.y;
+      positions[k * 3 + 2] = v.z;
+      uvs[k * 2] = rows > 1 ? r / (rows - 1) : 0;
+      uvs[k * 2 + 1] = s / vScale;
+    }
+  }
+  for (let i = 0; i < frames - 1; i++) {
+    for (let r = 0; r < rows - 1; r++) {
+      const p0 = i * rows + r;
+      const p1 = i * rows + r + 1;
+      const p2 = (i + 1) * rows + r;
+      const p3 = (i + 1) * rows + r + 1;
+      indices.push(p0, p1, p2, p1, p3, p2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  return mesh;
+}
+
+/* --- build the road, shoulders and painted lines --------------------- */
+const trackGroup = new THREE.Group();
+trackGroup.name = 'track';
+scene.add(trackGroup);
+GAME.refs.trackGroup = trackGroup;
+
+const asphaltTexture = makeAsphaltTexture();
+const shoulderTexture = makeShoulderTexture();
+
+const roadMaterial = new THREE.MeshStandardMaterial({
+  map: asphaltTexture,
+  color: 0xffffff,
+  roughness: 0.78,
+  metalness: 0.06
+});
+const shoulderMaterial = new THREE.MeshStandardMaterial({
+  map: shoulderTexture,
+  color: 0xb9b6ad,
+  roughness: 0.95,
+  metalness: 0.0
+});
+const centreLineMaterial = new THREE.MeshStandardMaterial({
+  color: 0xf6c420,
+  roughness: 0.6,
+  metalness: 0.0,
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -4
+});
+const edgeLineMaterial = new THREE.MeshStandardMaterial({
+  color: 0xeef3f6,
+  roughness: 0.65,
+  metalness: 0.0,
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -4
+});
+
+const roadMesh = buildTrackRibbon(
+  [{ lat: -ROAD_HALF_WIDTH, y: 0 }, { lat: ROAD_HALF_WIDTH, y: 0 }],
+  roadMaterial,
+  { vScale: 18 }
+);
+roadMesh.name = 'road';
+
+const shoulderLeft = buildTrackRibbon(
+  [
+    { lat: -ROAD_HALF_WIDTH - SHOULDER_WIDTH, y: -0.14 },
+    { lat: -ROAD_HALF_WIDTH, y: 0 }
+  ],
+  shoulderMaterial,
+  { vScale: 6 }
+);
+
+const shoulderRight = buildTrackRibbon(
+  [
+    { lat: ROAD_HALF_WIDTH, y: 0 },
+    { lat: ROAD_HALF_WIDTH + SHOULDER_WIDTH, y: -0.14 }
+  ],
+  shoulderMaterial,
+  { vScale: 6 }
+);
+
+const centreLine = buildTrackRibbon(
+  [{ lat: -0.09, y: 0.02 }, { lat: 0.09, y: 0.02 }],
+  centreLineMaterial
+);
+centreLine.name = 'centre-line';
+
+const edgeLineRight = buildTrackRibbon(
+  [{ lat: ROAD_HALF_WIDTH - 0.34, y: 0.02 }, { lat: ROAD_HALF_WIDTH - 0.2, y: 0.02 }],
+  edgeLineMaterial
+);
+const edgeLineLeft = buildTrackRibbon(
+  [{ lat: -ROAD_HALF_WIDTH + 0.2, y: 0.02 }, { lat: -ROAD_HALF_WIDTH + 0.34, y: 0.02 }],
+  edgeLineMaterial
+);
+
+trackGroup.add(roadMesh, shoulderLeft, shoulderRight, centreLine, edgeLineLeft, edgeLineRight);
+
+GAME.refs.road = roadMesh;
+
+/* ---------------------------------------------------------------------
+   4c. TEMPORARY VERIFICATION CAMERA (Part 2 only)
+   Parked behind and above the start line, looking down the road, so the
+   shape of the sweep can be checked. Part 3 replaces this with the
+   chase camera.
+   ------------------------------------------------------------------ */
+function placeTrackCamera() {
+  const start = getTrackPoint(0, 0, new THREE.Vector3());
+  const tan = getTrackTangent(0, new THREE.Vector3());
+  camera.position
+    .copy(start)
+    .addScaledVector(tan, -16)
+    .addScaledVector(WORLD_UP, 9);
+  const look = getTrackPoint(110, 0, new THREE.Vector3());
+  camera.lookAt(look.x, look.y + 1.2, look.z);
+  camera.updateProjectionMatrix();
+}
+placeTrackCamera();
+
+console.log(
+  '[track] length ' + TRACK.length.toFixed(1) + ' m' +
+  ' · descent ' + (TRACK.pos[0].y - TRACK.pos[TRACK.count].y).toFixed(1) + ' m' +
+  ' · plan scale ' + TRACK.scale.toFixed(3) +
+  ' · frames ' + TRACK.count
+);
+
+/* ---------------------------------------------------------------------
+   5. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
-  // slow drift of the establishing camera, so the sky feels alive
-  const t = GAME.time;
-  const swayX = Math.sin(t * 0.055) * 10;
-  const swayY = Math.sin(t * 0.17) * 0.9;
-  camera.position.set(swayX, 12 + swayY, 38);
-  camera.lookAt(swayX * 1.6, 30 + Math.sin(t * 0.11) * 2.2, -1400);
+  // The Part 2 verification camera is parked once by placeTrackCamera();
+  // Part 3 replaces it with the chase camera here.
 
   // keep the sky dome and the sun bloom centred on the viewer
   sky.position.copy(camera.position);
@@ -416,7 +960,7 @@ function animate() {
 animate();
 
 /* ---------------------------------------------------------------------
-   5. RESIZE
+   6. RESIZE
    ------------------------------------------------------------------ */
 function onResize() {
   const width = window.innerWidth;
