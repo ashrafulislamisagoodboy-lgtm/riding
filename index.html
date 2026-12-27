@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 3</title>
+<title>Coastal Downhill — Part 5</title>
 <style>
   html, body {
     margin: 0;
@@ -1554,6 +1554,7 @@ function buildTerrain() {
   geo.computeBoundingSphere();
 
   const grassTexture = makeGrassTexture();
+  LAND.grassTexture = grassTexture;
   const material = new THREE.MeshStandardMaterial({
     map: grassTexture,
     vertexColors: true,
@@ -1751,6 +1752,558 @@ ridges.add(makeRidge({
     m.scale.set(130 + trackRng() * 210, sy, 130 + trackRng() * 220);
     group.add(m);
   }
+})();
+
+/* ---------------------------------------------------------------------
+   5f. VEGETATION — instanced low-poly trees, bushes, grass tufts and
+   painted dark patches over the finished hills.
+   ---------------------------------------------------------------------
+   Everything that repeats lives in an InstancedMesh: one geometry, one
+   material, one draw call per kind. The trees come in four template
+   silhouettes so the skyline varies without extra draw calls; each
+   template bakes its own greens into vertex colours (bright on the top
+   of every blob, deep underneath) and every instance adds a small tint
+   on top, which is what gives the hillside its painted range of greens.
+   ------------------------------------------------------------------ */
+const VEG = {
+  treeTarget: 450,
+  bushTarget: 260,
+  tuftTarget: 2200,
+  patchTarget: 150,
+  trees: [],          // placement records, handy for checks in later parts
+  meshes: [],
+  counts: {}
+};
+GAME.refs.vegetation = VEG;
+
+/* light yellow-green down to deep green — the whole foliage range */
+const LEAF = {
+  sun: 0xc8ee78,
+  light: 0xa6de58,
+  yellow: 0x8ed44a,
+  mid: 0x60bd41,
+  green: 0x429e38,
+  deep: 0x2f7d31,
+  shade: 0x22642b,
+  cool: 0x4f9f60,
+  bark: 0x8a6440,
+  barkLit: 0xa37c50,
+  barkDark: 0x5f452c
+};
+
+/* --- geometry accumulator: many small parts -> one flat buffer ------ */
+function vegBuilder() {
+  const position = [], color = [], index = [];
+  const v = new THREE.Vector3();
+  const c = new THREE.Color();
+  return {
+    /* geo (+ optional matrix) baked with a flat base colour and an
+       optional shading callback that sees the transformed vertex */
+    add(geo, matrix, base, shade) {
+      const p = geo.attributes.position;
+      const first = position.length / 3;
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        if (matrix) v.applyMatrix4(matrix);
+        position.push(v.x, v.y, v.z);
+        c.copy(base);
+        if (shade) shade(c, v);
+        color.push(c.r, c.g, c.b);
+      }
+      if (geo.index) {
+        const idx = geo.index.array;
+        for (let i = 0; i < idx.length; i++) index.push(first + idx[i]);
+      } else {
+        for (let i = 0; i < p.count; i++) index.push(first + i);
+      }
+    },
+    tri(a, b, cc, colA, colB, colC) {
+      const first = position.length / 3;
+      position.push(a.x, a.y, a.z, b.x, b.y, b.z, cc.x, cc.y, cc.z);
+      color.push(colA.r, colA.g, colA.b, colB.r, colB.g, colB.b, colC.r, colC.g, colC.b);
+      index.push(first, first + 1, first + 2);
+    },
+    geometry() {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+      g.setIndex(index);
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      return g;
+    }
+  };
+}
+
+/* --- a lumpy low-poly ball: the painterly foliage blob --------------
+   The jitter is a function of the direction only, so the duplicated
+   vertices of a polyhedron stay welded and the surface stays closed. */
+function makeBlobGeometry(seed, detail = 0) {
+  const geo = new THREE.IcosahedronGeometry(1, detail);
+  const p = geo.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const n = Math.sin(v.x * 7.31 + seed) *
+              Math.cos(v.y * 5.17 - seed) *
+              Math.sin(v.z * 6.73 + seed * 1.7);
+    const r = 1 + n * 0.16;
+    p.setXYZ(i, v.x * r, v.y * r, v.z * r);
+  }
+  p.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* --- tree templates ------------------------------------------------
+   trunk: tapered 5-sided prism with a slight painterly lean
+   crown: 3-6 rounded blobs, shrinking and lightening towards the top */
+const TREE_KINDS = [
+  {
+    name: 'tall broadleaf', seed: 0x51A1,
+    trunkH: 3.7, trunkBottom: 0.32, trunkTop: 0.15, bend: 0.34,
+    blobs: 4, crownBase: 3.5, crownRise: 2.7, spread: 1.45, blobR: 1.62, squash: 0.88,
+    palette: [LEAF.green, LEAF.mid, LEAF.light, LEAF.sun]
+  },
+  {
+    name: 'wide camphor', seed: 0x2C77,
+    trunkH: 2.7, trunkBottom: 0.38, trunkTop: 0.18, bend: 0.52,
+    blobs: 5, crownBase: 2.5, crownRise: 1.5, spread: 2.15, blobR: 1.55, squash: 0.72,
+    palette: [LEAF.deep, LEAF.green, LEAF.mid, LEAF.light]
+  },
+  {
+    name: 'slim column', seed: 0x7B19,
+    trunkH: 4.4, trunkBottom: 0.21, trunkTop: 0.11, bend: 0.22,
+    blobs: 3, crownBase: 4.0, crownRise: 2.4, spread: 0.95, blobR: 1.34, squash: 0.95,
+    palette: [LEAF.cool, LEAF.green, LEAF.yellow]
+  },
+  {
+    name: 'bushy sapling', seed: 0x16BE,
+    trunkH: 1.6, trunkBottom: 0.24, trunkTop: 0.12, bend: 0.30,
+    blobs: 6, crownBase: 1.35, crownRise: 1.9, spread: 1.5, blobR: 1.02, squash: 0.9,
+    palette: [LEAF.shade, LEAF.deep, LEAF.green, LEAF.mid, LEAF.light]
+  }
+];
+
+function buildTreeGeometry(kind) {
+  const b = vegBuilder();
+  const rnd = mulberry32(kind.seed);
+
+  /* --- trunk: tapered, leaning slightly, dark at the root ---------- */
+  const trunkGeo = new THREE.CylinderGeometry(
+    kind.trunkTop, kind.trunkBottom, kind.trunkH, 5, 2, false
+  );
+  const tp = trunkGeo.attributes.position;
+  const bendDir = rnd() * Math.PI * 2;
+  const bending = Math.cos(bendDir), bendingZ = Math.sin(bendDir);
+  for (let i = 0; i < tp.count; i++) {
+    const y = tp.getY(i);
+    const t = clamp01((y + kind.trunkH * 0.5) / kind.trunkH);
+    tp.setX(i, tp.getX(i) + bending * kind.bend * t * t);
+    tp.setZ(i, tp.getZ(i) + bendingZ * kind.bend * t * t);
+  }
+  tp.needsUpdate = true;
+  const trunkMat = new THREE.Matrix4().makeTranslation(0, kind.trunkH * 0.5, 0);
+  const bark = new THREE.Color(LEAF.bark);
+  b.add(trunkGeo, trunkMat, bark, (c, v) => {
+    const t = clamp01(v.y / kind.trunkH);
+    c.multiplyScalar(0.66 + 0.46 * t);          // deep bark at the root
+    c.lerp(new THREE.Color(LEAF.barkLit), t * 0.22);
+  });
+  trunkGeo.dispose();
+
+  /* --- crown: golden-angle fan of rounded blobs -------------------- */
+  const n = kind.blobs;
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const pal = kind.palette.map(h => new THREE.Color(h));
+  const lift = kind.bend * 0.9;
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0 : i / (n - 1);
+    const ang = i * golden + rnd() * 0.9;
+    const reach = i === 0 ? 0.18 : kind.spread * (0.42 + rnd() * 0.72) * (1 - t * 0.58);
+    const cy = kind.crownBase + t * kind.crownRise + (rnd() - 0.5) * 0.42;
+    const cx = Math.cos(ang) * reach + lift * t;
+    const cz = Math.sin(ang) * reach;
+    const r = kind.blobR * (1 - t * 0.20) * (0.84 + rnd() * 0.32);
+    const rx = r * (0.94 + rnd() * 0.16);
+    const ry = r * kind.squash * (0.90 + rnd() * 0.22);
+    const rz = r * (0.94 + rnd() * 0.16);
+
+    const blob = makeBlobGeometry(kind.seed * 0.013 + i * 2.7, 0);
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(cx, cy, cz),
+      new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(rnd() * 0.5 - 0.25, rnd() * Math.PI * 2, rnd() * 0.5 - 0.25)
+      ),
+      new THREE.Vector3(rx, ry, rz)
+    );
+    const base = pal[Math.min(pal.length - 1, i)] .clone();
+    base.lerp(new THREE.Color(LEAF.sun), t * 0.22);
+    const y0 = cy - ry, y1 = cy + ry;
+    b.add(blob, m, base, (c, v) => {
+      const u = clamp01((v.y - y0) / Math.max(0.001, y1 - y0));
+      c.multiplyScalar(0.74 + 0.42 * u);        // deep underside, sunlit crown
+    });
+    blob.dispose();
+  }
+  return b.geometry();
+}
+
+/* --- bush: three lumpy balls in a clump --------------------------- */
+function buildBushGeometry() {
+  const b = vegBuilder();
+  const rnd = mulberry32(0x8B05);
+  const pal = [LEAF.green, LEAF.mid, LEAF.cool, LEAF.light].map(h => new THREE.Color(h));
+  for (let i = 0; i < 4; i++) {
+    const ang = i * 2.3 + rnd();
+    const reach = i === 0 ? 0 : 0.30 + rnd() * 0.26;
+    const r = i === 0 ? 0.60 : 0.42 + rnd() * 0.16;
+    const cx = Math.cos(ang) * reach;
+    const cz = Math.sin(ang) * reach;
+    const cy = 0.42 + (i === 0 ? 0.14 : rnd() * 0.16);
+    const blob = makeBlobGeometry(0x2F + i * 3.1, 0);
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(cx, cy, cz),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rnd() * 6.28, 0)),
+      new THREE.Vector3(r, r * 0.86, r)
+    );
+    const base = pal[i].clone();
+    b.add(blob, m, base, (c, v) => {
+      c.multiplyScalar(0.70 + 0.46 * clamp01(v.y / (cy + r)));
+    });
+    blob.dispose();
+  }
+  return b.geometry();
+}
+
+/* --- grass tuft: six thin blades fanning out of one point --------- */
+function buildTuftGeometry() {
+  const b = vegBuilder();
+  const rnd = mulberry32(0x4C1B);
+  const root = new THREE.Color(LEAF.deep).multiplyScalar(0.82);
+  const tip = new THREE.Color(LEAF.sun);
+  for (let i = 0; i < 6; i++) {
+    const ang = i * 1.07 + rnd() * 0.55;
+    const h = 0.30 + rnd() * 0.30;
+    const lean = 0.16 + rnd() * 0.22;
+    const w = 0.035 + rnd() * 0.03;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const px = -sa * w * 0.5, pz = ca * w * 0.5;       // across the blade
+    const a = new THREE.Vector3(px, 0, pz);
+    const bb = new THREE.Vector3(-px, 0, -pz);
+    const cc = new THREE.Vector3(ca * lean, h, sa * lean);
+    const midA = root.clone().lerp(tip, 0.15);
+    const midB = root.clone().lerp(tip, 0.55);
+    b.tri(a, bb, cc, midA, midA, tip);
+  }
+  return b.geometry();
+}
+
+/* --- instanced assembly ------------------------------------------- */
+function makeInstancedMesh(geo, material, items, name, castShadow) {
+  const mesh = new THREE.InstancedMesh(geo, material, items.length);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const s = new THREE.Vector3();
+  const col = new THREE.Color();
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    e.set(it.tiltX || 0, it.rotY || 0, it.tiltZ || 0);
+    q.setFromEuler(e);
+    v.set(it.x, it.y, it.z);
+    s.set(it.sx, it.sy, it.sz);
+    m.compose(v, q, s);
+    mesh.setMatrixAt(i, m);
+    col.setRGB(it.tint[0], it.tint[1], it.tint[2]);
+    mesh.setColorAt(i, col);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.castShadow = !!castShadow;
+  mesh.receiveShadow = !!castShadow;
+  mesh.frustumCulled = false;          // the instances span the whole stage
+  mesh.name = name;
+  return mesh;
+}
+
+/* --- ground sampling helpers -------------------------------------- */
+function vegetationSlope(x, z) {
+  const e = 2.4;
+  const hx = LAND.heightAt(x + e, z) - LAND.heightAt(x - e, z);
+  const hz = LAND.heightAt(x, z + e) - LAND.heightAt(x, z - e);
+  return Math.hypot(hx, hz) / (2 * e);
+}
+const VEG_ROAD_CLEAR = ROAD_HALF_WIDTH + SHOULDER_WIDTH + 2.6;   // 9.0 m
+
+/* bilinear read of the terrain's painted vertex colour, so a patch edge
+   can melt into whatever green happens to be underneath it */
+const _groundTmp = [0, 0, 0];
+function groundColorAt(x, z, out = _groundTmp) {
+  const g = LAND.terrain.geometry.attributes.color.array;
+  const n = LAND.divisions + 1;
+  const fx = (x - (LAND.centerX - LAND.size * 0.5)) / LAND.cellSize;
+  const fz = (z - (LAND.centerZ - LAND.size * 0.5)) / LAND.cellSize;
+  const ix = clamp(Math.floor(fx), 0, n - 2);
+  const iz = clamp(Math.floor(fz), 0, n - 2);
+  const tx = clamp(fx - ix, 0, 1);
+  const tz = clamp(fz - iz, 0, 1);
+  const i00 = (iz * n + ix) * 3, i10 = (iz * n + ix + 1) * 3;
+  const i01 = ((iz + 1) * n + ix) * 3, i11 = ((iz + 1) * n + ix + 1) * 3;
+  for (let k = 0; k < 3; k++) {
+    out[k] = lerp(lerp(g[i00 + k], g[i10 + k], tx), lerp(g[i01 + k], g[i11 + k], tx), tz);
+  }
+  return out;
+}
+
+/* --- placement ---------------------------------------------------- */
+const vegGroup = new THREE.Group();
+vegGroup.name = 'vegetation';
+scene.add(vegGroup);
+
+(function plantEverything() {
+  const rnd = mulberry32(0x5EED21);
+  const p = new THREE.Vector3();
+
+  /* tints: some trees lean yellow, others stay deep blue-green */
+  const leafTint = () => {
+    const h = rnd();
+    if (h < 0.30) return [1.06, 1.02, 0.86];      // light yellow green
+    if (h < 0.58) return [0.99, 1.04, 0.95];
+    if (h < 0.80) return [0.88, 0.98, 0.92];      // cooler green
+    return [0.78, 0.88, 0.82];                    // deep shadowed green
+  };
+
+  /* ---------- trees: denser on the inland (left) hill ---------- */
+  const treeItems = [[], [], [], []];
+  let guard = 0;
+  while (VEG.trees.length < VEG.treeTarget && guard < 30000) {
+    guard++;
+    const s = rnd() * TRACK.length;
+    const inland = rnd() < 0.76;
+    const lat = inland
+      ? -(VEG_ROAD_CLEAR + 0.4 + Math.pow(rnd(), 2.1) * 280)
+      : VEG_ROAD_CLEAR + 0.4 + Math.pow(rnd(), 2.0) * 38;
+    getTrackPoint(s, lat, p);
+    const x = p.x, z = p.z;
+    if (nearestRoadFrame(x, z).distance < VEG_ROAD_CLEAR) continue;
+    const h = LAND.heightAt(x, z);
+    if (h < 1.7) continue;                       // never in the sea or on the beach
+    // the seaward slope is much steeper than the inland hill, so it gets a
+    // looser limit — coastal trees do cling to it — but never the cliffs
+    const steepest = lat < 0 ? 0.92 : 1.45;
+    if (vegetationSlope(x, z) > steepest) continue;
+
+    const kind = rnd() < 0.44 ? 0 : rnd() < 0.55 ? 1 : rnd() < 0.5 ? 2 : 3;
+    const scale = 0.72 + rnd() * 0.6;
+    const tint = leafTint();
+    treeItems[kind].push({
+      x, y: h - 0.22, z,
+      rotY: rnd() * Math.PI * 2,
+      tiltX: (rnd() - 0.5) * 0.07,
+      tiltZ: (rnd() - 0.5) * 0.07,
+      sx: scale * (0.94 + rnd() * 0.14),
+      sy: scale * (0.88 + rnd() * 0.28),
+      sz: scale * (0.94 + rnd() * 0.14),
+      tint
+    });
+    VEG.trees.push({ x, z, y: h, lat, s, kind, scale });
+  }
+
+  const treeMaterial = new THREE.MeshStandardMaterial({
+    vertexColors: true, flatShading: true, roughness: 0.96, metalness: 0
+  });
+  const treeMeshes = [];
+  for (let k = 0; k < TREE_KINDS.length; k++) {
+    const geo = buildTreeGeometry(TREE_KINDS[k]);
+    const mesh = makeInstancedMesh(geo, treeMaterial, treeItems[k], 'trees-' + TREE_KINDS[k].name, true);
+    vegGroup.add(mesh);
+    treeMeshes.push(mesh);
+    VEG.meshes.push(mesh);
+  }
+
+  /* ---------- round bushes, hugging the verges ---------- */
+  const bushItems = [];
+  guard = 0;
+  while (bushItems.length < VEG.bushTarget && guard < 20000) {
+    guard++;
+    const s = rnd() * TRACK.length;
+    const inland = rnd() < 0.7;
+    const lat = inland
+      ? -(VEG_ROAD_CLEAR - 1.4 + Math.pow(rnd(), 1.3) * 42)
+      : VEG_ROAD_CLEAR - 1.4 + Math.pow(rnd(), 1.2) * 30;
+    getTrackPoint(s, lat, p);
+    const x = p.x, z = p.z;
+    if (nearestRoadFrame(x, z).distance < VEG_ROAD_CLEAR - 1.6) continue;
+    const h = LAND.heightAt(x, z);
+    if (h < 1.3) continue;
+    if (vegetationSlope(x, z) > 1.15) continue;
+    const scale = 0.7 + rnd() * 1.05;
+    bushItems.push({
+      x, y: h - 0.12, z,
+      rotY: rnd() * Math.PI * 2,
+      tiltX: (rnd() - 0.5) * 0.1, tiltZ: (rnd() - 0.5) * 0.1,
+      sx: scale * (0.9 + rnd() * 0.5), sy: scale * (0.7 + rnd() * 0.5), sz: scale * (0.9 + rnd() * 0.5),
+      tint: leafTint()
+    });
+  }
+  const bushGeo = buildBushGeometry();
+  const bushMesh = makeInstancedMesh(bushGeo, treeMaterial, bushItems, 'bushes', true);
+  vegGroup.add(bushMesh);
+  VEG.meshes.push(bushMesh);
+
+  /* ---------- grass tufts along both verges ---------- */
+  const tuftItems = [];
+  guard = 0;
+  while (tuftItems.length < VEG.tuftTarget && guard < 40000) {
+    guard++;
+    const s = rnd() * TRACK.length;
+    const side = rnd() < 0.62 ? -1 : 1;
+    // hug the verge: most tufts sit in the first few metres of grass
+    const lat = side * (VEG_ROAD_CLEAR - 2.4 + Math.pow(rnd(), 2.2) * 22);
+    getTrackPoint(s, lat, p);
+    const x = p.x, z = p.z;
+    const h = LAND.heightAt(x, z);
+    if (h < 0.9) continue;
+    if (vegetationSlope(x, z) > 1.6) continue;
+    const scale = 0.9 + rnd() * 1.0;
+    tuftItems.push({
+      x, y: h - 0.04, z,
+      rotY: rnd() * Math.PI * 2,
+      sx: scale, sy: scale * (0.8 + rnd() * 0.6), sz: scale,
+      tint: leafTint()
+    });
+  }
+  const tuftMaterial = new THREE.MeshStandardMaterial({
+    vertexColors: true, flatShading: true, roughness: 1.0, metalness: 0,
+    side: THREE.DoubleSide
+  });
+  const tuftGeo = buildTuftGeometry();
+  const tuftMesh = makeInstancedMesh(tuftGeo, tuftMaterial, tuftItems, 'grass-tufts', false);
+  vegGroup.add(tuftMesh);
+  VEG.meshes.push(tuftMesh);
+
+  /* ---------- darker green patches on the hills ----------
+     Shallow domes whose rim is buried in the heightfield, so the hillside
+     gains soft, painted patches of deeper green with no visible cut-out. */
+  const patchItems = [];
+  guard = 0;
+  while (patchItems.length < VEG.patchTarget && guard < 12000) {
+    guard++;
+    const s = rnd() * TRACK.length;
+    const inland = rnd() < 0.8;
+    const lat = inland
+      ? -(11 + Math.pow(rnd(), 1.25) * 230)
+      : 11 + Math.pow(rnd(), 1.1) * 55;
+    getTrackPoint(s, lat, p);
+    const x = p.x, z = p.z;
+    if (nearestRoadFrame(x, z).distance < 9.8) continue;
+    if (LAND.heightAt(x, z) < 2.4) continue;
+    if (vegetationSlope(x, z) > 1.1) continue;
+    patchItems.push({
+      x, z,
+      r: 6 + rnd() * 9,
+      seed: rnd(),
+      shade: rnd()
+    });
+  }
+
+  const pPos = [], pCol = [], pUv = [], pIdx = [];
+  const deepGreen = new THREE.Color(LEAF.deep);
+  const midGreen = new THREE.Color(LEAF.green);
+  const c = new THREE.Color();
+  for (const it of patchItems) {
+    const segs = 14;
+    const first = pPos.length / 3;
+    const base = deepGreen.clone().lerp(midGreen, 0.18 + it.shade * 0.5);
+    const lift = LAND.heightAt(it.x, it.z);
+    // ring 0 is buried and keeps the grass colour, so a patch has no
+    // visible cut edge; the shade deepens towards the middle
+    const RINGS = [[1.0, -0.40, 0.0], [0.74, 0.20, 0.62], [0.42, 0.30, 1.0]];
+    for (let ring = 0; ring < RINGS.length; ring++) {
+      const f = RINGS[ring][0];
+      const up = RINGS[ring][1];
+      const mixT = RINGS[ring][2];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const wob = 1 + 0.16 * Math.sin(a * 3 + it.seed * 6.28) + 0.09 * Math.sin(a * 5 - it.seed * 3.1);
+        const rr = it.r * f * wob;
+        const px = it.x + Math.cos(a) * rr;
+        const pz = it.z + Math.sin(a) * rr;
+        pPos.push(px, LAND.heightAt(px, pz) + up, pz);
+        pUv.push(px / 13, pz / 13);
+        const g0 = groundColorAt(px, pz);
+        c.setRGB(
+          lerp(g0[0], base.r, mixT),
+          lerp(g0[1], base.g, mixT),
+          lerp(g0[2], base.b, mixT)
+        );
+        pCol.push(c.r, c.g, c.b);
+      }
+    }
+    /* apex */
+    pPos.push(it.x, lift + 0.36, it.z);
+    pUv.push(it.x / 13, it.z / 13);
+    c.copy(base).multiplyScalar(1.12);
+    pCol.push(c.r, c.g, c.b);
+    const apex = first + segs * RINGS.length;
+    for (let ring = 0; ring < RINGS.length; ring++) {
+      const inner = ring + 1;
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs;
+        const a0 = first + ring * segs + i, a1 = first + ring * segs + j;
+        if (inner < RINGS.length) {
+          const b0 = first + inner * segs + i, b1 = first + inner * segs + j;
+          pIdx.push(a0, b0, a1, a1, b0, b1);
+        } else {
+          pIdx.push(a0, apex, a1);
+        }
+      }
+    }
+  }
+  const patchGeo = new THREE.BufferGeometry();
+  patchGeo.setAttribute('position', new THREE.Float32BufferAttribute(pPos, 3));
+  patchGeo.setAttribute('color', new THREE.Float32BufferAttribute(pCol, 3));
+  patchGeo.setAttribute('uv', new THREE.Float32BufferAttribute(pUv, 2));
+  patchGeo.setIndex(pIdx);
+  patchGeo.computeVertexNormals();
+  patchGeo.computeBoundingSphere();
+  const patchMaterial = new THREE.MeshStandardMaterial({
+    map: LAND.grassTexture, vertexColors: true, flatShading: true,
+    roughness: 1.0, metalness: 0
+  });
+  const patchMesh = new THREE.Mesh(patchGeo, patchMaterial);
+  patchMesh.name = 'dark-patches';
+  patchMesh.receiveShadow = true;
+  patchMesh.frustumCulled = false;
+  vegGroup.add(patchMesh);
+  VEG.meshes.push(patchMesh);
+
+  VEG.bushes = bushItems;
+  VEG.tufts = tuftItems;
+  VEG.patches = patchItems;
+  VEG.counts = {
+    trees: VEG.trees.length,
+    bushes: bushItems.length,
+    tufts: tuftItems.length,
+    patches: patchItems.length,
+    byKind: treeItems.map(a => a.length),
+    inland: VEG.trees.filter(t => t.lat < 0).length,
+    seaward: VEG.trees.filter(t => t.lat > 0).length
+  };
+
+  const tri = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
+  let triangles = 0;
+  for (const m of VEG.meshes) triangles += tri(m.geometry) * (m.isInstancedMesh ? m.count : 1);
+  VEG.counts.triangles = Math.round(triangles);
+  VEG.counts.drawCalls = VEG.meshes.length;
+  console.log(
+    '[vegetation] ' + VEG.counts.trees + ' trees (' + VEG.counts.inland + ' inland / ' +
+    VEG.counts.seaward + ' seaward) · ' + VEG.counts.bushes + ' bushes · ' +
+    VEG.counts.tufts + ' grass tufts · ' + VEG.counts.patches + ' dark patches · ' +
+    VEG.counts.drawCalls + ' draw calls · ' + VEG.counts.triangles + ' triangles'
+  );
 })();
 
 /* the sun's shadow box follows the start of the stage for now */
