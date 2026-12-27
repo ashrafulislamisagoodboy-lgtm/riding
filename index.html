@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 13</title>
+<title>Coastal Downhill — Part 14</title>
 <style>
   html, body {
     margin: 0;
@@ -5171,6 +5171,513 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
+   5m. ROADWORKS — cones, barriers and two wedge ramps (Part 14)
+   ------------------------------------------------------------------
+   Three kinds of thing are left standing on this hill, each at a fixed
+   station on the spline:
+
+     · rows of orange cones with white bands, across the middle of the
+       road. Clip one and it tips over, spins on its base and slides a
+       little — and costs her a sliver of speed.
+     · red-and-white striped barriers on flat feet, blocking part of the
+       road. Run into one and it takes a lot more than a sliver.
+     · two blue-and-white wedge ramps. Ride one at speed and the lip
+       throws her — harder the faster she is going — so she clears the
+       cone row and the barrier laid out twenty metres past it.
+
+   Every solid part of the furniture is placed clear of the traffic lanes
+   and of Ren's racing line, so nobody but the player ever goes through
+   one. Each cone row and each barrier is also logged in OBST.items with
+   its station, its lane, its width and the height you have to clear: the
+   trick system can read them, and every jump over one fires a jump-over
+   event with the air she had.
+   ------------------------------------------------------------------ */
+const OBP = {
+  orange: 0xe8641b, orangeDark: 0xb0490f, coneWhite: 0xf3f5f7,
+  red: 0xcf3a2e, white: 0xf4f6f8, steel: 0x33383f,
+  blue: 0x2f6fd0, blueDark: 0x22508f, deck: 0xeef1f5
+};
+const OMAT = {
+  orange: toon(OBP.orange), orangeDark: toon(OBP.orangeDark), coneWhite: toon(OBP.coneWhite),
+  red: toon(OBP.red), barrierWhite: toon(OBP.white), steel: toon(OBP.steel),
+  blue: toon(OBP.blue), blueDark: toon(OBP.blueDark), deck: toon(OBP.deck)
+};
+
+/* --- shared geometry: thirty-odd cones, seven shells apiece ---------- */
+const CONE_PARTS = {
+  base: new THREE.CylinderGeometry(0.185, 0.205, 0.040, 10),
+  lower: new THREE.CylinderGeometry(0.132, 0.176, 0.220, 10),
+  band1: new THREE.CylinderGeometry(0.114, 0.133, 0.090, 10),
+  mid: new THREE.CylinderGeometry(0.082, 0.115, 0.110, 10),
+  band2: new THREE.CylinderGeometry(0.066, 0.083, 0.055, 10),
+  tip: new THREE.CylinderGeometry(0.028, 0.067, 0.075, 10)
+};
+
+/* --- a cone: orange, two white bands, on its own little base --------- */
+function buildTrafficCone() {
+  const root = new THREE.Group();
+  const tilt = new THREE.Group();
+  tilt.rotation.order = 'YXZ';        // spin on the base, then fall over
+  root.add(tilt);
+  tilt.add(pMesh(CONE_PARTS.base, OMAT.orangeDark, 0, 0.020, 0));
+  tilt.add(pMesh(CONE_PARTS.lower, OMAT.orange, 0, 0.150, 0));
+  tilt.add(pMesh(CONE_PARTS.band1, OMAT.coneWhite, 0, 0.305, 0));
+  tilt.add(pMesh(CONE_PARTS.mid, OMAT.orange, 0, 0.405, 0));
+  tilt.add(pMesh(CONE_PARTS.band2, OMAT.coneWhite, 0, 0.4875, 0));
+  tilt.add(pMesh(CONE_PARTS.tip, OMAT.orange, 0, 0.5525, 0));
+  root.userData.tilt = tilt;
+  return root;
+}
+
+/* --- a barrier: striped plank, two rails, four legs, two feet -------- */
+function buildBarrier(width) {
+  const root = new THREE.Group();
+  const lean = new THREE.Group();
+  lean.rotation.order = 'YXZ';
+  root.add(lean);
+
+  const halfW = width * 0.5;
+  const n = Math.max(4, Math.round(width / 0.28));
+  const seg = width / n;
+  for (let i = 0; i < n; i++) {
+    const x = -halfW + seg * (i + 0.5);
+    lean.add(pMesh(new THREE.BoxGeometry(seg + 0.001, 0.30, 0.06),
+      (i % 2) ? OMAT.barrierWhite : OMAT.red, x, 0.78, 0));
+  }
+  lean.add(pMesh(new THREE.BoxGeometry(width + 0.05, 0.05, 0.08), OMAT.steel, 0, 0.955, 0));
+  lean.add(pMesh(new THREE.BoxGeometry(width + 0.05, 0.05, 0.08), OMAT.steel, 0, 0.610, 0));
+  for (const s of [-1, 1]) {
+    const lx = s * (halfW - 0.16);
+    lean.add(pMesh(new THREE.BoxGeometry(0.06, 0.62, 0.06), OMAT.steel, lx, 0.31, -0.10));
+    lean.add(pMesh(new THREE.BoxGeometry(0.06, 0.62, 0.06), OMAT.steel, lx, 0.31, 0.10));
+    lean.add(pMesh(new THREE.BoxGeometry(0.11, 0.05, 0.46), OMAT.steel, lx, 0.025, 0));
+  }
+  root.userData.lean = lean;
+  return root;
+}
+
+/* --- a wedge: blue flanks, a white deck, white rails up the sides ---- */
+function buildWedgeRamp(width, len, height) {
+  const root = new THREE.Group();
+  const profile = function (h) {
+    const s = new THREE.Shape();
+    s.moveTo(-len * 0.5, 0);
+    s.lineTo(len * 0.5, 0);
+    s.lineTo(len * 0.5, h);
+    s.closePath();
+    return s;
+  };
+  const wedge = function (h, depth) {
+    const geo = new THREE.ExtrudeGeometry(profile(h), { depth: depth, bevelEnabled: false, curveSegments: 2, steps: 1 });
+    geo.rotateY(-Math.PI / 2);
+    geo.translate(depth, 0, 0);
+    return geo;
+  };
+  /* the body, and a taller plate down each flank so it reads as a ramp */
+  const body = wedge(height, width);
+  body.translate(-width * 0.5, 0, 0);
+  root.add(pMesh(body, OMAT.blue, 0, 0, 0));
+  for (const side of [-1, 1]) {
+    root.add(pMesh(wedge(height + 0.07, 0.06), OMAT.deck, side * (width * 0.5 - (side > 0 ? 0 : 0.06)), 0, 0));
+  }
+
+  /* the riding surface, laid on the slope */
+  const angle = Math.atan2(height, len);
+  const slope = Math.hypot(len, height);
+  const deck = pMesh(new THREE.BoxGeometry(width * 0.84, 0.030, slope * 0.98), OMAT.blue, 0, height * 0.5 + 0.012, 0);
+  deck.rotation.x = -angle;
+  root.add(deck);
+  for (const z of [-len * 0.24, 0, len * 0.24]) {
+    const chev = pMesh(new THREE.BoxGeometry(width * 0.80, 0.012, 0.30), OMAT.deck, 0, 0, 0);
+    chev.rotation.x = -angle;
+    chev.position.set(0, height * 0.5 + 0.030 + Math.tan(angle) * z, z);
+    root.add(chev);
+  }
+  /* a white lip along the top edge */
+  root.add(pMesh(new THREE.BoxGeometry(width + 0.12, 0.06, 0.16), OMAT.deck, 0, height - 0.01, len * 0.5 - 0.06));
+  return root;
+}
+
+/* --- the rules the furniture plays by -------------------------------- */
+const OBST_RULES = {
+  coneSpeed: 0.96,        // what one cone leaves her with
+  coneLen: 0.20, coneWid: 0.22,
+  barrierSpeed: 0.40,     // a barrier is a lot harder than a cone
+  barrierPush: 2.0, barrierShove: 0.30,
+  halfLen: 0.55, halfWid: 0.34,       // her board, nose to tail
+  coneOver: 0.72,         // above this she is flying over a cone
+  barrierOver: 0.88,      // ...and over a barrier
+  jumpClear: 0.20,        // how much air above a thing counts as clearing it
+  launchBase: 0.85, launchGain: 0.20,
+  launchMin: 0.9, launchMax: 6.6
+};
+
+/* --- where the roadworks stand — fixed stations, all of them --------- */
+const RAMP_SPECS = [
+  { id: 'ramp-a', at: 1060, lane: 0, wid: 2.30, len: 3.20, hgt: 0.50 },
+  { id: 'ramp-b', at: 1405, lane: 0, wid: 2.30, len: 3.20, hgt: 0.50 }
+];
+const BARRIER_SPECS = [
+  { id: 'barrier-a', at: 411, lane: 0, wid: 2.10 },
+  { id: 'barrier-b', at: 1092, lane: 0, wid: 2.10 },
+  { id: 'barrier-c', at: 1432, lane: 0, wid: 2.10 }
+];
+const CONE_ROWS = [
+  { id: 'cones-a', at: 150, lane: 0, count: 4, gap: 0.62 },
+  { id: 'cones-b', at: 560, lane: 0, count: 5, gap: 0.48 },
+  { id: 'cones-c', at: 880, lane: 0, count: 4, gap: 0.62 },
+  { id: 'cones-d', at: 1082, lane: 0, count: 5, gap: 0.48 },
+  { id: 'cones-e', at: 1240, lane: 0, count: 4, gap: 0.62 },
+  { id: 'cones-f', at: 1427, lane: 0, count: 5, gap: 0.48 },
+  { id: 'cones-g', at: 1650, lane: 0, count: 4, gap: 0.62 }
+];
+
+const OBST = {
+  cones: [],
+  rows: [],
+  barriers: [],
+  ramps: [],
+  items: [],           // what the trick system reads: rows and barriers
+  events: [],
+  knock: 0,
+  coneHits: 0,
+  barrierHits: 0,
+  jumps: 0,
+  launches: 0,
+  rules: OBST_RULES,
+  _jump: [],
+  _launch: [],
+  onJumpOver(fn) {
+    if (typeof fn === 'function') this._jump.push(fn);
+    return fn;
+  },
+  offJumpOver(fn) {
+    const i = this._jump.indexOf(fn);
+    if (i >= 0) this._jump.splice(i, 1);
+  },
+  onLaunch(fn) {
+    if (typeof fn === 'function') this._launch.push(fn);
+    return fn;
+  },
+  offLaunch(fn) {
+    const i = this._launch.indexOf(fn);
+    if (i >= 0) this._launch.splice(i, 1);
+  }
+};
+
+/* --- sit a thing on the road frame, tilted onto the grade ------------- */
+const _obP = new THREE.Vector3(), _obT = new THREE.Vector3();
+const _obU = new THREE.Vector3(), _obR = new THREE.Vector3();
+const _obBasis = new THREE.Matrix4();
+
+function sitObstacle(obj, distance, lateral) {
+  getTrackPoint(distance, lateral, _obP);
+  getTrackTangent(distance, _obT);
+  getTrackUp(distance, _obU);
+  _obR.crossVectors(_obU, _obT).normalize();
+  _obU.crossVectors(_obT, _obR).normalize();
+  _obBasis.makeBasis(_obR, _obU, _obT);
+  obj.quaternion.setFromRotationMatrix(_obBasis);
+  obj.position.copy(_obP);
+}
+
+/* --- build the lot ---------------------------------------------------- */
+(function buildRoadworks() {
+  /* ramps */
+  for (const spec of RAMP_SPECS) {
+    const root = buildWedgeRamp(spec.wid, spec.len, spec.hgt);
+    root.name = 'ramp-' + spec.id;
+    root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    sitObstacle(root, spec.at, spec.lane);
+    scene.add(root);
+    OBST.ramps.push({
+      id: spec.id, root: root, at: spec.at, lane: spec.lane,
+      halfW: spec.wid * 0.5, halfL: spec.len * 0.5, len: spec.len, hgt: spec.hgt,
+      rides: 0, launches: 0
+    });
+  }
+
+  /* barriers */
+  for (const spec of BARRIER_SPECS) {
+    const root = buildBarrier(spec.wid);
+    root.name = 'barrier-' + spec.id;
+    root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    sitObstacle(root, spec.at, spec.lane);
+    scene.add(root);
+    const halfW = spec.wid * 0.5;
+    const bar = {
+      id: spec.id, root: root, lean: root.userData.lean,
+      at: spec.at, lane: spec.lane, wid: spec.wid, halfW: halfW,
+      hgt: 0.98, halfThick: 0.10,
+      touching: false, wob: 0, hits: 0
+    };
+    OBST.barriers.push(bar);
+    OBST.items.push({
+      id: spec.id, kind: 'barrier', type: 'barrier',
+      distance: spec.at, lateral: spec.lane,
+      halfWidth: halfW, height: bar.hgt,
+      cleared: false, prevRel: -1, obstacle: bar
+    });
+  }
+
+  /* rows of cones */
+  for (const spec of CONE_ROWS) {
+    const row = { id: spec.id, at: spec.at, lane: spec.lane, count: spec.count, gap: spec.gap, cones: [] };
+    const span = (spec.count - 1) * spec.gap;
+    for (let i = 0; i < spec.count; i++) {
+      const lat = spec.lane - span * 0.5 + i * spec.gap;
+      const root = buildTrafficCone();
+      root.name = 'cone-' + spec.id + '-' + i;
+      root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
+      sitObstacle(root, spec.at, lat);
+      scene.add(root);
+      const cone = {
+        row: spec.id, index: i, root: root, tilt: root.userData.tilt,
+        d0: spec.at, lat: lat,
+        down: false, tip: 0, spin: 0, spinRate: 0, hitAt: -99
+      };
+      OBST.cones.push(cone);
+      row.cones.push(cone);
+    }
+    OBST.rows.push(row);
+    OBST.items.push({
+      id: spec.id, kind: 'cone-row', type: 'cones',
+      distance: spec.at, lateral: spec.lane,
+      halfWidth: span * 0.5 + 0.40, height: 0.59,
+      cleared: false, prevRel: -1, obstacle: row
+    });
+  }
+})();
+
+/* --- the three things the player can do to the furniture -------------- */
+function fireJumpOver(item, height) {
+  item.cleared = true;
+  OBST.jumps++;
+  const ev = {
+    type: 'jump-over',
+    obstacle: item.id,
+    kind: item.kind,
+    height: height,
+    speed: RACE.speed,
+    time: RACE.t,
+    distance: RACE.distance,
+    lateral: RACE.lateral
+  };
+  OBST.events.push(ev);
+  for (const fn of OBST._jump.slice()) fn(ev);
+  return ev;
+}
+
+function fireLaunch(ramp, vy) {
+  ramp.launches++;
+  OBST.launches++;
+  const ev = {
+    type: 'ramp-launch',
+    ramp: ramp.id,
+    speed: RACE.speed,
+    vy: vy,
+    time: RACE.t,
+    distance: RACE.distance
+  };
+  OBST.events.push(ev);
+  for (const fn of OBST._launch.slice()) fn(ev);
+  return ev;
+}
+
+function knockCone(cone) {
+  cone.down = true;
+  cone.tip = 0.06;
+  cone.spin = 0;
+  cone.spinRate = (cone.index % 2 === 0 ? 1 : -1) * (5.4 + (cone.index % 3) * 1.3);
+  cone.hitAt = RACE.t;
+  RACE.speed = RACE.speed * OBST_RULES.coneSpeed;
+  OBST.coneHits++;
+  const ev = {
+    type: 'hit-cone',
+    cone: cone.row + '-' + cone.index,
+    row: cone.row,
+    speed: RACE.speed,
+    time: RACE.t,
+    distance: RACE.distance,
+    lateral: RACE.lateral
+  };
+  OBST.events.push(ev);
+  return ev;
+}
+
+function hitBarrier(bar, relL) {
+  let away = sgn(relL);
+  if (away === 0) away = sgn(-bar.lane) || 1;
+  RACE.speed = RACE.speed * OBST_RULES.barrierSpeed;
+  RACE.lateral = clamp(RACE.lateral + away * OBST_RULES.barrierShove, -LAT_LIMIT, LAT_LIMIT);
+  OBST.knock = away * OBST_RULES.barrierPush;
+  bar.hits++;
+  bar.wob = 1;
+  OBST.barrierHits++;
+  const ev = {
+    type: 'hit-barrier',
+    barrier: bar.id,
+    speed: RACE.speed,
+    time: RACE.t,
+    distance: RACE.distance,
+    lateral: RACE.lateral,
+    offset: relL
+  };
+  OBST.events.push(ev);
+  return ev;
+}
+
+/* --- one frame of roadworks ------------------------------------------- */
+const OBST_STATE = { prevD: null };
+OBST.state = OBST_STATE;
+
+function stepObstacles(dt) {
+  const step = (dt > 0) ? dt : 0;      // a zero-length frame moves nobody
+  const latBefore = RACE.lateral;
+  const prevD = (OBST_STATE.prevD === null) ? RACE.distance : OBST_STATE.prevD;
+
+  /* ---------------- cones: tip, spin, slide ------------------------- */
+  for (let i = 0; i < OBST.cones.length; i++) {
+    const cone = OBST.cones[i];
+    if (cone.down) {
+      cone.tip = damp(cone.tip, 1, 0.14, step);
+      cone.spin += cone.spinRate * step;
+      cone.spinRate *= Math.max(0, 1 - 1.1 * step);
+      cone.tilt.rotation.x = cone.tip * 1.45;
+      cone.tilt.rotation.y = cone.spin;
+      cone.tilt.position.z = cone.tip * 0.32;
+      continue;
+    }
+    if (step === 0) continue;
+    if (RACE.hop > OBST_RULES.coneOver) continue;                    // she is over the top of it
+    if (Math.abs(RACE.distance - cone.d0) > OBST_RULES.halfLen + OBST_RULES.coneLen) continue;
+    if (Math.abs(RACE.lateral - cone.lat) > OBST_RULES.halfWid + OBST_RULES.coneWid) continue;
+    knockCone(cone);
+  }
+
+  /* ---------------- barriers: the hard stop ------------------------- */
+  for (let i = 0; i < OBST.barriers.length; i++) {
+    const bar = OBST.barriers[i];
+    if (bar.wob > 0) {
+      bar.wob *= Math.max(0, 1 - 5.5 * step);
+      bar.lean.rotation.x = Math.sin(bar.wob * 22) * 0.10 * bar.wob;
+      if (bar.wob < 0.01) { bar.wob = 0; bar.lean.rotation.x = 0; }
+    }
+    const relL = RACE.lateral - bar.lane;
+    const relD = RACE.distance - bar.at;
+    const touching = Math.abs(relD) < OBST_RULES.halfLen + bar.halfThick &&
+      Math.abs(relL) < OBST_RULES.halfWid + bar.halfW &&
+      RACE.hop < OBST_RULES.barrierOver;
+    if (touching && !bar.touching && step > 0) hitBarrier(bar, relL);
+    bar.touching = touching;
+  }
+
+  /* ---------------- ramps: up the wedge, off the lip ---------------- */
+  let lift = 0;
+  for (let i = 0; i < OBST.ramps.length; i++) {
+    const ramp = OBST.ramps[i];
+    const across = Math.abs(RACE.lateral - ramp.lane);
+    if (across > ramp.halfW + OBST_RULES.halfWid) continue;
+    const rel = RACE.distance - ramp.at;
+    const lip = ramp.at + ramp.halfL;
+    if (rel >= -ramp.halfL && rel <= ramp.halfL && RACE.hop <= 0.02) {
+      lift = Math.max(lift, ramp.hgt * ((rel + ramp.halfL) / ramp.len));
+      ramp.rides++;
+    }
+    /* the lip throws her — harder the faster she came at it */
+    if (step > 0 && !RACE.airborne && prevD < lip && RACE.distance >= lip &&
+        across <= ramp.halfW + OBST_RULES.halfWid) {
+      const vy = clamp(OBST_RULES.launchBase + RACE.speed * OBST_RULES.launchGain,
+        OBST_RULES.launchMin, OBST_RULES.launchMax);
+      RACE.airborne = true;
+      RACE.vy = vy;
+      RACE.hop = Math.max(RACE.hop, ramp.hgt);
+      lift = ramp.hgt;
+      /* an ollie station that went by under the wheels is spent, not owed */
+      while (RACE.ollie < OLLIES.length && OLLIES[RACE.ollie] <= RACE.distance) RACE.ollie++;
+      fireLaunch(ramp, vy);
+    }
+  }
+
+  /* ---------------- the trick system's half of the bargain ---------- */
+  for (let i = 0; i < OBST.items.length; i++) {
+    const item = OBST.items[i];
+    const rel = RACE.distance - item.distance;
+    if (!item.cleared && item.prevRel < 0 && rel >= 0 &&
+        RACE.hop > item.height + OBST_RULES.jumpClear &&
+        Math.abs(RACE.lateral - item.lateral) < item.halfWidth + 0.90) {
+      fireJumpOver(item, RACE.hop);
+    }
+    item.prevRel = rel;
+  }
+
+  /* ---------------- the shove off a barrier ------------------------- */
+  if (OBST.knock !== 0) {
+    RACE.lateral = clamp(RACE.lateral + OBST.knock * step, -LAT_LIMIT, LAT_LIMIT);
+    OBST.knock *= Math.max(0, 1 - 4.2 * step);
+    if (Math.abs(OBST.knock) < 0.06) OBST.knock = 0;
+  }
+
+  /* ---------------- put her back where she now is ------------------- */
+  if (RACE.lateral !== latBefore || lift > 0) {
+    placePlayer(RACE.distance, RACE.lateral);
+    if (RACE.hop) playerGroup.position.y += RACE.hop;
+    if (lift > 0) playerGroup.position.y += lift;
+    GAME.player.lateralOffset = RACE.lateral;
+  }
+
+  if (step > 0) OBST_STATE.prevD = RACE.distance;
+}
+
+/* --- back to the state the page boots in ------------------------------ */
+OBST.reset = function () {
+  OBST.events.length = 0;
+  OBST.knock = 0;
+  OBST.coneHits = 0;
+  OBST.barrierHits = 0;
+  OBST.jumps = 0;
+  OBST.launches = 0;
+  OBST_STATE.prevD = null;
+  for (const cone of OBST.cones) {
+    cone.down = false;
+    cone.tip = 0;
+    cone.spin = 0;
+    cone.spinRate = 0;
+    cone.hitAt = -99;
+    cone.tilt.rotation.set(0, 0, 0);
+    cone.tilt.position.z = 0;
+  }
+  for (const bar of OBST.barriers) {
+    bar.touching = false;
+    bar.wob = 0;
+    bar.hits = 0;
+    bar.lean.rotation.x = 0;
+  }
+  for (const ramp of OBST.ramps) { ramp.rides = 0; ramp.launches = 0; }
+  for (const item of OBST.items) {
+    item.cleared = false;
+    item.prevRel = RACE.distance - item.distance;
+  }
+};
+OBST.sitOnRoad = sitObstacle;
+
+GAME.obstacles = OBST;
+GAME.stepObstacles = stepObstacles;
+GAME.obstacleRules = OBST_RULES;
+GAME.rampSpecs = RAMP_SPECS;
+GAME.barrierSpecs = BARRIER_SPECS;
+GAME.coneRowSpecs = CONE_ROWS;
+
+console.log(
+  '[roadworks] ' + OBST.cones.length + ' cones in ' + OBST.rows.length + ' rows · ' +
+  OBST.barriers.length + ' striped barriers · ' + OBST.ramps.length + ' wedge ramps at ' +
+  OBST.ramps.map(function (r) { return r.at; }).join('/') + ' m · ' +
+  OBST.items.length + ' jumpable things logged for the trick system · ' +
+  'a cone costs ' + Math.round((1 - OBST_RULES.coneSpeed) * 100) + ' % of her speed, a barrier ' +
+  Math.round((1 - OBST_RULES.barrierSpeed) * 100) + ' %'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
@@ -5178,6 +5685,7 @@ function update(dt) {
   stepRide(dt);
   stepRen(dt);                   // Part 12: the rival on the red deck
   stepTraffic(dt);               // Part 13: the cars already on the hill
+  stepObstacles(dt);             // Part 14: cones, barriers and the ramps
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
