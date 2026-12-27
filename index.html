@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 12</title>
+<title>Coastal Downhill — Part 13</title>
 <style>
   html, body {
     margin: 0;
@@ -4713,12 +4713,471 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
+   5l. TRAFFIC — the cars already on the hill (Part 13)
+   ------------------------------------------------------------------
+   Seven vehicles, each one parked at a fixed distance down the spline:
+   a white sedan coming the other way, a green van rolling with the
+   traffic, a white pickup pulled over on the verge, a blue hatchback,
+   a beige muscle car parked on the left, a small white truck and a blue
+   van climbing back up the hill.
+
+   They are built the way the riders are — rounded boxes swept out of a
+   side profile and extruded across the width, a dark glass band under a
+   painted roof, four chunky wheels with light hubs, lamps at both ends
+   and a soft blob of a shadow on the tarmac.
+
+   They sit on the road frame, not just on the map: the yaw follows the
+   tangent and the whole body is tilted onto the grade, so a car on the
+   steep straight leans with the hill instead of burying its nose.
+
+   Collision is two numbers — how far apart they are along the road and
+   how far apart across it. Touch both and she loses 55 % of her speed
+   and gets shoved out of the way. Squeeze past within 1.3 m at more
+   than 60 km/h without touching and a close-pass event lands, once per
+   car.
+   ------------------------------------------------------------------ */
+const CARP = {
+  glass: 0x1b2230, tyre: 0x191b1f, hub: 0xc2c8ce, trim: 0x33373d,
+  lamp: 0xfff3cf, tail: 0x8f1f16, blob: 0x000000
+};
+const CMAT = {
+  glass: new THREE.MeshStandardMaterial({ color: CARP.glass, metalness: 0.50, roughness: 0.16 }),
+  tyre: toon(CARP.tyre),
+  hub: toon(CARP.hub),
+  trim: toon(CARP.trim),
+  lamp: new THREE.MeshStandardMaterial({
+    color: CARP.lamp, emissive: 0xffe7a6, emissiveIntensity: 0.55, roughness: 0.30, metalness: 0.10
+  }),
+  tail: new THREE.MeshStandardMaterial({
+    color: CARP.tail, emissive: 0x6d1109, emissiveIntensity: 0.45, roughness: 0.40
+  }),
+  blob: new THREE.MeshBasicMaterial({
+    color: CARP.blob, transparent: true, opacity: 0.20, depthWrite: false
+  })
+};
+const CAR_PAINT = {};
+function carPaint(hex) {
+  if (!CAR_PAINT[hex]) CAR_PAINT[hex] = toon(hex);
+  return CAR_PAINT[hex];
+}
+
+/* --- geometry helpers ------------------------------------------------- */
+/* a rounded box: a side profile with fat top corners, swept across the width */
+function carShell(len, hgt, wid, rTop, rBot, bevel) {
+  const hl = len * 0.5;
+  const rt = Math.min(rTop, hl * 0.9, hgt * 0.9);
+  const rb = Math.min(rBot, hl * 0.9, hgt * 0.9);
+  const s = new THREE.Shape();
+  s.moveTo(-hl + rb, 0);
+  s.lineTo(hl - rb, 0);
+  s.quadraticCurveTo(hl, 0, hl, rb);
+  s.lineTo(hl, hgt - rt);
+  s.quadraticCurveTo(hl, hgt, hl - rt, hgt);
+  s.lineTo(-hl + rt, hgt);
+  s.quadraticCurveTo(-hl, hgt, -hl, hgt - rt);
+  s.lineTo(-hl, rb);
+  s.quadraticCurveTo(-hl, 0, -hl + rb, 0);
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: wid, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel,
+    bevelSegments: 2, curveSegments: 5, steps: 1
+  });
+  g.rotateY(-Math.PI / 2);
+  g.translate(wid * 0.5, 0, 0);
+  return g;
+}
+/* unit wheels, axis along X, sized per car */
+const CAR_TYRE_GEO = (function () {
+  const g = new THREE.CylinderGeometry(1, 1, 1, 14);
+  g.rotateZ(Math.PI / 2);
+  return g;
+})();
+const CAR_HUB_GEO = (function () {
+  const g = new THREE.CylinderGeometry(1, 1, 1, 10);
+  g.rotateZ(Math.PI / 2);
+  return g;
+})();
+
+function addWheels(root, o) {
+  for (const z of o.axles) {
+    for (const side of [-1, 1]) {
+      const x = side * (o.wid * 0.5 - 0.11);
+      const tyre = new THREE.Mesh(CAR_TYRE_GEO, CMAT.tyre);
+      tyre.position.set(x, o.wheelR, z);
+      tyre.scale.set(o.wheelW, o.wheelR, o.wheelR);
+      tyre.castShadow = true;
+      root.add(tyre);
+      const hub = new THREE.Mesh(CAR_HUB_GEO, CMAT.hub);
+      hub.position.set(x + side * o.wheelW * 0.46, o.wheelR, z);
+      hub.scale.set(o.wheelW * 0.10, o.wheelR * 0.54, o.wheelR * 0.54);
+      root.add(hub);
+    }
+  }
+}
+
+function addLights(root, o) {
+  const hx = o.wid * 0.5 - 0.28;
+  for (const side of [-1, 1]) {
+    const lamp = pMesh(new THREE.BoxGeometry(0.28, 0.14, 0.08), CMAT.lamp, side * hx, o.lampY, o.front + 0.01);
+    lamp.castShadow = false;
+    root.add(lamp);
+    const tail = pMesh(new THREE.BoxGeometry(0.24, 0.12, 0.07), CMAT.tail, side * hx, o.lampY, o.back - 0.01);
+    tail.castShadow = false;
+    root.add(tail);
+  }
+  /* a dark grille up front, a bumper bar behind */
+  root.add(pMesh(new THREE.BoxGeometry(o.wid * 0.54, 0.15, 0.07), CMAT.trim, 0, o.lampY - 0.21, o.front));
+  root.add(pMesh(new THREE.BoxGeometry(o.wid * 0.60, 0.14, 0.07), CMAT.trim, 0, o.lampY - 0.24, o.back));
+}
+
+/* the soft shadow a car leaves on the tarmac, on top of the sun's own */
+function addCarShadow(root, len, wid) {
+  const shape = roundedDeckShape(wid * 0.54, len * 0.55, Math.min(wid, len) * 0.22);
+  const g = new THREE.ShapeGeometry(shape, 10);
+  g.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(g, CMAT.blob);
+  m.position.y = 0.02;
+  m.renderOrder = 2;
+  m.castShadow = false;
+  m.receiveShadow = false;
+  m.name = 'carShadow';
+  root.add(m);
+  return m;
+}
+
+/* --- the six shapes on the hill --------------------------------------- */
+const CAR_BUILD = {
+  /* a white saloon: three boxes, one long glass band, a painted roof over it */
+  sedan(spec) {
+    const root = new THREE.Group();
+    const paint = carPaint(spec.body);
+    root.add(pMesh(carShell(4.44, 0.56, 1.80, 0.26, 0.10, 0.03), paint, 0, 0.32, 0));
+    root.add(pMesh(carShell(2.28, 0.40, 1.58, 0.16, 0.04, 0.02), CMAT.glass, 0, 0.86, -0.05));
+    root.add(pMesh(carShell(2.00, 0.13, 1.72, 0.10, 0.02, 0.02), paint, 0, 1.24, -0.05));
+    addWheels(root, { wid: 1.80, wheelR: 0.33, wheelW: 0.24, axles: [-1.36, 1.36] });
+    addLights(root, { wid: 1.80, lampY: 0.64, front: 2.25, back: -2.25 });
+    addCarShadow(root, 4.44, 1.80);
+    return { root, len: 4.44, wid: 1.80 };
+  },
+  /* a short blue hatch: the cabin sits over the back wheels */
+  hatch(spec) {
+    const root = new THREE.Group();
+    const paint = carPaint(spec.body);
+    root.add(pMesh(carShell(3.88, 0.58, 1.76, 0.24, 0.10, 0.03), paint, 0, 0.32, 0));
+    root.add(pMesh(carShell(2.32, 0.42, 1.56, 0.14, 0.04, 0.02), CMAT.glass, 0, 0.88, -0.30));
+    root.add(pMesh(carShell(2.06, 0.13, 1.70, 0.10, 0.02, 0.02), paint, 0, 1.28, -0.30));
+    addWheels(root, { wid: 1.76, wheelR: 0.32, wheelW: 0.23, axles: [-1.18, 1.18] });
+    addLights(root, { wid: 1.76, lampY: 0.64, front: 1.97, back: -1.97 });
+    addCarShadow(root, 3.88, 1.76);
+    return { root, len: 3.88, wid: 1.76 };
+  },
+  /* a van: one tall body, a deep inset glass band, a full-width roof over it */
+  van(spec) {
+    const root = new THREE.Group();
+    const paint = carPaint(spec.body);
+    root.add(pMesh(carShell(4.86, 1.02, 1.94, 0.30, 0.12, 0.035), paint, 0, 0.34, 0));
+    root.add(pMesh(carShell(4.28, 0.40, 1.80, 0.12, 0.04, 0.02), CMAT.glass, 0, 1.32, 0.04));
+    root.add(pMesh(carShell(4.22, 0.22, 1.94, 0.16, 0.02, 0.02), paint, 0, 1.68, 0.04));
+    addWheels(root, { wid: 1.94, wheelR: 0.36, wheelW: 0.26, axles: [-1.56, 1.56] });
+    addLights(root, { wid: 1.94, lampY: 0.80, front: 2.46, back: -2.46 });
+    addCarShadow(root, 4.86, 1.94);
+    return { root, len: 4.86, wid: 1.94 };
+  },
+  /* a pickup: a tall cab forward, low walls and a dark floor behind */
+  pickup(spec) {
+    const root = new THREE.Group();
+    const paint = carPaint(spec.body);
+    root.add(pMesh(carShell(5.06, 0.52, 1.94, 0.14, 0.10, 0.03), paint, 0, 0.36, 0));
+    root.add(pMesh(carShell(1.84, 0.44, 1.68, 0.14, 0.04, 0.02), CMAT.glass, 0, 0.86, -0.62));
+    root.add(pMesh(carShell(1.66, 0.16, 1.82, 0.10, 0.02, 0.02), paint, 0, 1.28, -0.62));
+    /* the bed: a dark floor, two low walls and a tailgate */
+    root.add(pMesh(new THREE.BoxGeometry(1.74, 0.06, 2.42), CMAT.trim, 0, 0.90, 1.14));
+    for (const side of [-1, 1]) {
+      root.add(pMesh(new THREE.BoxGeometry(0.11, 0.26, 2.46), paint, side * 0.915, 1.01, 1.14));
+    }
+    root.add(pMesh(new THREE.BoxGeometry(1.94, 0.26, 0.11), paint, 0, 1.01, 2.33));
+    addWheels(root, { wid: 1.94, wheelR: 0.37, wheelW: 0.26, axles: [-1.52, 1.58] });
+    addLights(root, { wid: 1.94, lampY: 0.66, front: 2.56, back: -2.56 });
+    addCarShadow(root, 5.06, 1.94);
+    return { root, len: 5.06, wid: 1.94 };
+  },
+  /* a beige muscle car: long bonnet, low roof, two stripes down it */
+  muscle(spec) {
+    const root = new THREE.Group();
+    const paint = carPaint(spec.body);
+    root.add(pMesh(carShell(4.76, 0.50, 1.98, 0.22, 0.08, 0.03), paint, 0, 0.30, 0));
+    root.add(pMesh(carShell(2.04, 0.34, 1.62, 0.14, 0.04, 0.02), CMAT.glass, 0, 0.78, -0.18));
+    root.add(pMesh(carShell(1.84, 0.11, 1.80, 0.08, 0.02, 0.02), paint, 0, 1.10, -0.18));
+    for (const side of [-1, 1]) {
+      root.add(pMesh(new THREE.BoxGeometry(0.22, 0.012, 1.55), carPaint(0x8a7147), side * 0.26, 0.806, 1.30));
+    }
+    addWheels(root, { wid: 1.98, wheelR: 0.35, wheelW: 0.28, axles: [-1.44, 1.44] });
+    addLights(root, { wid: 1.98, lampY: 0.56, front: 2.41, back: -2.41 });
+    addCarShadow(root, 4.76, 1.98);
+    return { root, len: 4.76, wid: 1.98 };
+  },
+  /* a little white box truck: cab over the front axle, cargo box astern */
+  truck(spec) {
+    const root = new THREE.Group();
+    const paint = carPaint(spec.body);
+    root.add(pMesh(new THREE.BoxGeometry(1.78, 0.20, 5.02), CMAT.trim, 0, 0.44, 0));
+    root.add(pMesh(carShell(1.74, 1.02, 1.92, 0.18, 0.10, 0.03), paint, 0, 0.46, 1.62));
+    root.add(pMesh(carShell(1.58, 0.38, 1.76, 0.12, 0.04, 0.02), CMAT.glass, 0, 1.06, 1.64));
+    root.add(pMesh(carShell(1.56, 0.14, 1.88, 0.08, 0.02, 0.02), paint, 0, 1.42, 1.62));
+    root.add(pMesh(carShell(3.10, 1.30, 1.96, 0.10, 0.06, 0.03), paint, 0, 0.58, -0.84));
+    root.add(pMesh(new THREE.BoxGeometry(1.76, 1.06, 0.06), CMAT.trim, 0, 1.16, -2.40));
+    addWheels(root, { wid: 1.96, wheelR: 0.38, wheelW: 0.26, axles: [-1.30, 1.66] });
+    addLights(root, { wid: 1.96, lampY: 0.74, front: 2.52, back: -2.42 });
+    addCarShadow(root, 5.20, 1.96);
+    return { root, len: 5.20, wid: 1.96 };
+  }
+};
+
+/* --- the rules of the road -------------------------------------------- */
+const CAR_RULES = {
+  cut: 0.45,          // what is left of her speed after a hit
+  clear: 1.30,        // metres of air between them that counts as close
+  fast: 60 / 3.6,     // ...and the speed it has to happen at
+  push: 2.6,          // m/s of sideways shove off a hit
+  shove: 0.24,        // the instant step out of the way
+  halfLen: 0.55,      // her board, nose to tail
+  halfWid: 0.34       // ...and across
+};
+
+/* seven cars, each at the distance down the hill where it was left */
+const FLEET = [
+  { id: 'sedan-white', kind: 'sedan', at: 132, lane: -2.45, mode: 'oncoming', speed: 8.2, body: 0xf2f4f6, name: 'white sedan' },
+  { id: 'van-green', kind: 'van', at: 268, lane: 2.30, mode: 'cruise', speed: 7.0, body: 0x35683f, name: 'green van' },
+  { id: 'pickup-white', kind: 'pickup', at: 424, lane: 3.86, mode: 'parked', speed: 0, body: 0xeef1f3, name: 'white pickup' },
+  { id: 'hatch-blue', kind: 'hatch', at: 730, lane: 2.34, mode: 'cruise', speed: 9.0, body: 0x2f6fc4, name: 'blue hatchback' },
+  { id: 'muscle-beige', kind: 'muscle', at: 836, lane: -3.90, mode: 'parked', speed: 0, body: 0xd8c29a, name: 'beige muscle car' },
+  { id: 'truck-white', kind: 'truck', at: 1006, lane: 2.20, mode: 'cruise', speed: 6.0, body: 0xe9ecef, name: 'small white truck' },
+  { id: 'van-blue', kind: 'van', at: 1218, lane: -2.45, mode: 'oncoming', speed: 7.4, body: 0x2a58a8, name: 'blue van' }
+];
+
+const TRAFFIC = {
+  cars: [],
+  events: [],
+  knock: 0,
+  hits: 0,
+  closePasses: 0,
+  rules: CAR_RULES,
+  _pass: [],
+  _hit: [],
+  /* the scoring system hooks in here */
+  onClosePass(fn) {
+    if (typeof fn === 'function') this._pass.push(fn);
+    return fn;
+  },
+  offClosePass(fn) {
+    const i = this._pass.indexOf(fn);
+    if (i >= 0) this._pass.splice(i, 1);
+  },
+  onHitCar(fn) {
+    if (typeof fn === 'function') this._hit.push(fn);
+    return fn;
+  },
+  offHitCar(fn) {
+    const i = this._hit.indexOf(fn);
+    if (i >= 0) this._hit.splice(i, 1);
+  }
+};
+
+/* --- put a car on the road, tilted onto the grade --------------------- */
+const _carP = new THREE.Vector3(), _carT = new THREE.Vector3();
+const _carR = new THREE.Vector3(), _carU = new THREE.Vector3();
+const _carBasis = new THREE.Matrix4();
+
+function placeCar(car) {
+  const d = clamp(car.distance, 2, TRACK.length - 2);
+  getTrackPoint(d, car.lateral, _carP);
+  getTrackTangent(d, _carT);
+  getTrackUp(d, _carU);
+  /* forward along the car's own heading, slope included. The basis has to be
+     right-handed, so right is built from the road's up — the track's own
+     "right" runs the other way and would mirror the car onto itself. */
+  _carT.multiplyScalar(car.dir);
+  _carR.crossVectors(_carU, _carT).normalize();
+  _carU.crossVectors(_carT, _carR).normalize();
+  _carBasis.makeBasis(_carR, _carU, _carT);
+  car.root.quaternion.setFromRotationMatrix(_carBasis);
+  car.root.position.copy(_carP);
+}
+
+/* --- the fleet -------------------------------------------------------- */
+(function buildFleet() {
+  for (const spec of FLEET) {
+    const built = CAR_BUILD[spec.kind](spec);
+    const root = built.root;
+    root.name = 'car-' + spec.id;
+    root.traverse(function (o) {
+      if (o.isMesh) { o.castShadow = o.castShadow !== false; o.receiveShadow = false; }
+    });
+    const car = {
+      id: spec.id, name: spec.name, kind: spec.kind, mode: spec.mode,
+      dir: spec.mode === 'oncoming' ? -1 : 1,
+      baseSpeed: spec.mode === 'parked' ? 0 : spec.speed,
+      speed: spec.mode === 'parked' ? 0 : spec.speed,
+      at: spec.at, lane: spec.lane,
+      distance: spec.at, lateral: spec.lane,
+      len: built.len, wid: built.wid,
+      hl: built.len * 0.5, hw: built.wid * 0.5,
+      root: root, mirror: null,
+      prevRel: 0, prevPlayerD: RACE.distance, touching: false, passBlocked: false,
+      closePass: false, hitAt: -99
+    };
+    placeCar(car);
+    scene.add(root);
+    car.mirror = REFLECT.add(root);
+    car.prevRel = RACE.distance - car.distance;
+    car.prevPlayerD = RACE.distance;
+    TRAFFIC.cars.push(car);
+  }
+})();
+
+/* --- the two things the player can do with a car ---------------------- */
+function fireClosePass(car, clearance) {
+  car.closePass = true;
+  const ev = {
+    type: 'close-pass',
+    car: car.id,
+    kind: car.kind,
+    clearance: clearance,
+    speed: RACE.speed,
+    time: RACE.t,
+    distance: RACE.distance,
+    lateral: RACE.lateral
+  };
+  TRAFFIC.closePasses++;
+  TRAFFIC.events.push(ev);
+  for (const fn of TRAFFIC._pass.slice()) fn(ev);
+  return ev;
+}
+
+function hitCar(car, relL) {
+  /* shoved out of the way, away from the car's own lane */
+  let away = sgn(relL);
+  if (away === 0) away = sgn(-car.lateral) || 1;
+  RACE.speed = RACE.speed * CAR_RULES.cut;
+  RACE.lateral = clamp(RACE.lateral + away * CAR_RULES.shove, -LAT_LIMIT, LAT_LIMIT);
+  TRAFFIC.knock = away * CAR_RULES.push;
+  TRAFFIC.hits++;
+  car.hitAt = RACE.t;
+  car.passBlocked = true;          // a shunt is not a close pass
+  const ev = {
+    type: 'hit-car',
+    car: car.id,
+    kind: car.kind,
+    speed: RACE.speed,
+    time: RACE.t,
+    distance: RACE.distance,
+    lateral: RACE.lateral,
+    offset: relL
+  };
+  TRAFFIC.events.push(ev);
+  for (const fn of TRAFFIC._hit.slice()) fn(ev);
+  return ev;
+}
+
+/* --- one frame of traffic --------------------------------------------- */
+function stepTraffic(dt) {
+  const step = (dt > 0) ? dt : 0;         // a zero-length frame moves nobody
+  const latIn = RACE.lateral;
+
+  for (let i = 0; i < TRAFFIC.cars.length; i++) {
+    const car = TRAFFIC.cars[i];
+
+    /* --- the ones that are rolling ---------------------------------- */
+    if (step > 0 && car.speed > 0) {
+      car.distance += car.dir * car.speed * step;
+      if (car.dir > 0 && car.distance > FINISH_AT - 4) { car.distance = FINISH_AT - 4; car.speed = 0; }
+      if (car.dir < 0 && car.distance < 8) { car.distance = 8; car.speed = 0; }
+    }
+    placeCar(car);
+
+    /* --- collision: the gap along the road and the gap across it ----- */
+    const relD = RACE.distance - car.distance;            // + = she is up the road
+    const relL = RACE.lateral - car.lateral;              // + = she is to its right
+    const dGap = Math.abs(relD) - (car.hl + CAR_RULES.halfLen);
+    const lGap = Math.abs(relL) - (car.hw + CAR_RULES.halfWid);
+    const touching = dGap < 0 && lGap < 0;
+
+    if (touching && !car.touching) hitCar(car, relL);
+    car.touching = touching;
+
+    /* --- and the one that got away with it -------------------------- */
+    /* a jump longer than a frame's travel is a respawn, not a pass */
+    const jump = Math.abs(RACE.distance - car.prevPlayerD);
+    if (!touching && jump < 4 && car.prevRel < 0 && relD >= 0 && !car.closePass && !car.passBlocked) {
+      const clearance = Math.abs(relL) - (car.hw + CAR_RULES.halfWid);
+      if (clearance > 0 && clearance <= CAR_RULES.clear && RACE.speed > CAR_RULES.fast) {
+        fireClosePass(car, clearance);
+      }
+    }
+    car.prevRel = relD;
+    car.prevPlayerD = RACE.distance;
+    if (!touching && Math.abs(relD) > car.hl + 6) car.passBlocked = false;
+
+    if (car.mirror) REFLECT.sync(car.root, car.mirror);
+  }
+
+  /* --- the shove: it decays as she gets her feet back under her ----- */
+  if (TRAFFIC.knock !== 0) {
+    RACE.lateral = clamp(RACE.lateral + TRAFFIC.knock * step, -LAT_LIMIT, LAT_LIMIT);
+    TRAFFIC.knock *= Math.max(0, 1 - 4.2 * step);
+    if (Math.abs(TRAFFIC.knock) < 0.06) TRAFFIC.knock = 0;
+  }
+
+  /* --- if she was moved, put her back on the tarmac where she is now */
+  if (RACE.lateral !== latIn) {
+    placePlayer(RACE.distance, RACE.lateral);
+    if (RACE.hop) playerGroup.position.y += RACE.hop;
+    GAME.player.lateralOffset = RACE.lateral;
+  }
+}
+
+/* --- back to the state the page boots in ------------------------------ */
+TRAFFIC.reset = function () {
+  TRAFFIC.events.length = 0;
+  TRAFFIC.knock = 0;
+  TRAFFIC.hits = 0;
+  TRAFFIC.closePasses = 0;
+  for (const car of TRAFFIC.cars) {
+    car.distance = car.at;
+    car.lateral = car.lane;
+    car.speed = car.baseSpeed;
+    car.prevRel = RACE.distance - car.distance;
+    car.prevPlayerD = RACE.distance;
+    car.touching = false;
+    car.passBlocked = false;
+    car.closePass = false;
+    car.hitAt = -99;
+    placeCar(car);
+  }
+};
+TRAFFIC.placeCar = placeCar;
+
+GAME.traffic = TRAFFIC;
+GAME.stepTraffic = stepTraffic;
+GAME.trafficRules = CAR_RULES;
+GAME.carFleet = FLEET;
+
+console.log(
+  '[traffic] ' + TRAFFIC.cars.length + ' cars on the hill · ' +
+  TRAFFIC.cars.filter(function (c) { return c.mode === 'cruise'; }).length + ' rolling with her, ' +
+  TRAFFIC.cars.filter(function (c) { return c.mode === 'parked'; }).length + ' parked at the edge, ' +
+  TRAFFIC.cars.filter(function (c) { return c.mode === 'oncoming'; }).length + ' coming the other way · ' +
+  'a hit costs ' + Math.round((1 - CAR_RULES.cut) * 100) + ' % of her speed and a shove · ' +
+  'inside ' + CAR_RULES.clear + ' m at ' + Math.round(CAR_RULES.fast * 3.6) + ' km/h + is a close pass'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
   // the race: motion, pose, then the camera that follows her
   stepRide(dt);
   stepRen(dt);                   // Part 12: the rival on the red deck
+  stepTraffic(dt);               // Part 13: the cars already on the hill
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
