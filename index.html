@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0a1b3a" />
+<title>Coastal Downhill — Part 1</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #0a1b3a;
+  }
+  #scene {
+    position: fixed;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  /* boot curtain — fades away after the first rendered frame */
+  #boot {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(180deg, #0b1f4a 0%, #2f6fd0 55%, #bfe8ff 100%);
+    color: #eaf7ff;
+    font: 600 11px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: .42em;
+    transition: opacity .6s ease;
+    pointer-events: none;
+  }
+  #boot.hidden { opacity: 0; }
+  #err {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 10;
+    display: none;
+    max-height: 40vh;
+    overflow: auto;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(70, 6, 24, .92);
+    color: #ffd9e4;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="boot"><span>COASTAL DOWNHILL</span></div>
+<div id="err"></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* =====================================================================
+   COASTAL DOWNHILL — PART 1: WORLD FOUNDATION
+   ---------------------------------------------------------------------
+   This file is the base the rest of the game is built on:
+
+     1. GAME          — the single global game object
+     2. RENDERER      — full-screen canvas, shadows, vivid sRGB output
+     3. SCENE         — sky dome, sun, lights, distance fog
+     4. CAMERA        — slow drifting establishing view of the sky
+     5. LOOP          — requestAnimationFrame with clamped delta time
+     6. RESIZE        — DPR-aware resize handling
+
+   Nothing but the sky is on screen yet; the road and riders arrive in
+   the next parts.
+   ===================================================================== */
+
+const showError = (e) => {
+  const box = document.getElementById('err');
+  box.style.display = 'block';
+  box.textContent = (e && (e.stack || e.message)) ? (e.stack || e.message) : String(e);
+};
+window.addEventListener('error', (ev) => showError(ev.error || ev.message));
+window.addEventListener('unhandledrejection', (ev) => showError(ev.reason));
+
+/* ---------------------------------------------------------------------
+   1. GLOBAL GAME OBJECT
+   Everything that persists between frames lives here so later parts
+   (track, riders, HUD) can read and write one shared object.
+   ------------------------------------------------------------------ */
+const GAME = {
+  state: 'intro',            // intro | countdown | racing | finished
+  time: 0,                   // seconds since load
+  dt: 0,                     // last frame delta (seconds, clamped)
+  score: 0,
+  speed: 0,                  // m/s (player's current speed)
+  player: {
+    distance: 0,             // metres travelled along the track spline
+    lateralOffset: 0         // metres left/right of the road centre
+  },
+  opponent: {
+    distance: 0              // Ren, metres along the same spline
+  },
+  settings: {
+    // rendering
+    pixelRatioCap: 2,
+    exposure: 1.0,
+    antialias: true,
+    shadows: true,
+    shadowMapSize: 2048,
+    fov: 62,
+    near: 0.1,
+    far: 30000,
+    // lighting
+    sunDirection: { x: 0.46, y: 0.26, z: -0.85 },   // normalised below
+    sunColor: 0xffe3b8,
+    sunIntensity: 2.6,
+    hemiSky: 0xbcdcff,
+    hemiGround: 0x8a7f74,
+    hemiIntensity: 1.35,
+    // atmosphere
+    fogColor: 0xbfe4ff,
+    fogDensity: 0.00055,
+    // sky palette (bright anime blue)
+    skyTop: 0x0b2b8f,
+    skyMid: 0x2a72e8,
+    skyHorizon: 0xa6e2ff,
+    skyHaze: 0xcdeeff,
+    skySun: 0xffe2b0,
+    skyUnder: 0x7fb0cf,
+    skyRadius: 9000
+  },
+  refs: {}                   // renderer / scene / camera get attached below
+};
+window.GAME = GAME;
+
+const SET = GAME.settings;
+SET.sunDirection = new THREE.Vector3(SET.sunDirection.x, SET.sunDirection.y, SET.sunDirection.z).normalize();
+
+/* ---------------------------------------------------------------------
+   2. RENDERER
+   ------------------------------------------------------------------ */
+const canvas = document.getElementById('scene');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: SET.antialias,
+    powerPreference: 'high-performance',
+    stencil: false
+  });
+} catch (err) {
+  showError(new Error('WebGL could not start in this browser.\n' + err.message));
+  throw err;
+}
+
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, SET.pixelRatioCap));
+renderer.setSize(window.innerWidth, window.innerHeight, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;          // vivid, saturated colour
+renderer.toneMapping = THREE.NeutralToneMapping;            // filmic roll-off that keeps hues saturated
+renderer.toneMappingExposure = SET.exposure;
+renderer.shadowMap.enabled = SET.shadows;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;          // soft shadow edges
+GAME.refs.renderer = renderer;
+
+/* ---------------------------------------------------------------------
+   3. SCENE, SKY, LIGHTS, FOG
+   ------------------------------------------------------------------ */
+const scene = new THREE.Scene();
+GAME.refs.scene = scene;
+
+// light blue distance fog (matches the horizon so the world melts into sky)
+scene.fog = new THREE.FogExp2(SET.fogColor, SET.fogDensity);
+
+const camera = new THREE.PerspectiveCamera(
+  SET.fov,
+  window.innerWidth / window.innerHeight,
+  SET.near,
+  SET.far
+);
+camera.position.set(0, 12, 38);
+GAME.refs.camera = camera;
+
+/* --- sky dome -------------------------------------------------------
+   A large inverted sphere. The gradient runs from deep blue overhead to
+   a bright, hazy light blue at the horizon, with a warm low sun and a
+   touch of dithered grain so the gradient never bands.               */
+const skyUniforms = {
+  uTop:     { value: new THREE.Color(SET.skyTop) },
+  uMid:     { value: new THREE.Color(SET.skyMid) },
+  uHorizon: { value: new THREE.Color(SET.skyHorizon) },
+  uHaze:    { value: new THREE.Color(SET.skyHaze) },
+  uSunCol:  { value: new THREE.Color(SET.skySun) },
+  uUnder:   { value: new THREE.Color(SET.skyUnder) },
+  uSunDir:  { value: SET.sunDirection.clone() }
+};
+
+const skyMaterial = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  fog: false,
+  uniforms: skyUniforms,
+  vertexShader: /* glsl */`
+    varying vec3 vDir;
+    void main() {
+      vDir = position;                                   // sphere is centred on the camera
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */`
+    varying vec3 vDir;
+    uniform vec3 uTop, uMid, uHorizon, uHaze, uSunCol, uUnder, uSunDir;
+
+    void main() {
+      vec3 d = normalize(vDir);
+      float h = d.y;                                     // -1 down … 1 up
+
+      // three-stop vertical gradient: horizon -> mid -> deep blue zenith
+      vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.17, h));
+      col = mix(col, uTop, smoothstep(0.14, 0.62, h));
+
+      // extra pale haze hugging the horizon line
+      float haze = exp(-max(h, 0.0) * 14.0) * (1.0 - smoothstep(0.0, 0.06, h));
+      col = mix(col, uHaze, haze * 0.18);
+
+      // soft mist below the horizon (the sea reads this colour in later parts)
+      col = mix(col, uUnder, smoothstep(0.0, -0.55, h) * 0.8);
+
+      // warm light pooling around the low sun
+      vec3 sunDir = normalize(uSunDir);
+      float sd = max(dot(d, sunDir), 0.0);
+      col += uSunCol * pow(sd, 3000.0) * 4.5;            // disc
+      col += uSunCol * pow(sd, 40.0)  * 0.28;            // bloom
+      col += uSunCol * pow(sd, 6.0)   * 0.04;            // wide warm wash
+
+      // faint painted horizon streak
+      col += uHaze * exp(-abs(h - 0.012) * 90.0) * 0.10;
+
+      // dithering keeps the huge smooth gradient free of banding
+      float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (grain - 0.5) / 255.0;
+
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `
+});
+
+const sky = new THREE.Mesh(new THREE.SphereGeometry(SET.skyRadius, 48, 32), skyMaterial);
+sky.frustumCulled = false;
+sky.renderOrder = -100;
+scene.add(sky);
+GAME.refs.sky = sky;
+
+/* --- lights ---------------------------------------------------------
+   Wide cool hemisphere fill + one warm low sun casting soft shadows.
+   The shadow camera is already framed for the future road section.   */
+const hemi = new THREE.HemisphereLight(SET.hemiSky, SET.hemiGround, SET.hemiIntensity);
+scene.add(hemi);
+GAME.refs.hemi = hemi;
+
+const sun = new THREE.DirectionalLight(SET.sunColor, SET.sunIntensity);
+sun.position.copy(SET.sunDirection).multiplyScalar(120);
+sun.castShadow = SET.shadows;
+sun.shadow.mapSize.set(SET.shadowMapSize, SET.shadowMapSize);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 320;
+sun.shadow.camera.left = -55;
+sun.shadow.camera.right = 55;
+sun.shadow.camera.top = 55;
+sun.shadow.camera.bottom = -55;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.03;
+scene.add(sun);
+scene.add(sun.target);
+GAME.refs.sun = sun;
+
+/* --- soft procedural clouds (canvas texture, no external images) --- */
+function makeCloudTexture() {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  for (let i = 0; i < 34; i++) {
+    const x = size * 0.5 + (Math.random() - 0.5) * size * 0.72;
+    const y = size * 0.55 + (Math.random() - 0.5) * size * 0.5;
+    const r = 18 + Math.random() * 62;
+    const grd = g.createRadialGradient(x, y - r * 0.2, r * 0.05, x, y, r);
+    grd.addColorStop(0, 'rgba(255,255,255,.85)');
+    grd.addColorStop(0.55, 'rgba(240,248,255,.42)');
+    grd.addColorStop(1, 'rgba(226,240,255,0)');
+    g.fillStyle = grd;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const cloudTexture = makeCloudTexture();
+const cloudGroup = new THREE.Group();
+scene.add(cloudGroup);
+const clouds = [];
+for (let i = 0; i < 12; i++) {
+  const material = new THREE.SpriteMaterial({
+    map: cloudTexture,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    opacity: 0.30 + Math.random() * 0.30,
+    color: new THREE.Color().setHSL(0.55 + Math.random() * 0.08, 0.22, 0.86 + Math.random() * 0.1)
+  });
+  const sprite = new THREE.Sprite(material);
+  const angle = (i / 12) * Math.PI * 2 + Math.random() * 0.5;
+  const dist = 3200 + Math.random() * 2600;
+  sprite.position.set(
+    Math.cos(angle) * dist,
+    500 + Math.random() * 1900,
+    Math.sin(angle) * dist
+  );
+  const scale = 1500 + Math.random() * 1900;
+  sprite.scale.set(scale, scale * (0.42 + Math.random() * 0.18), 1);
+  cloudGroup.add(sprite);
+  clouds.push({ sprite, speed: 6 + Math.random() * 12 });
+}
+
+/* --- sun bloom ------------------------------------------------------
+   A soft additive sprite sitting on the sun direction, on top of the
+   disc baked into the sky shader.                                   */
+function makeGlowTexture() {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  grd.addColorStop(0.0, 'rgba(255,250,235,1)');
+  grd.addColorStop(0.2, 'rgba(255,238,205,.55)');
+  grd.addColorStop(0.55, 'rgba(255,225,180,.14)');
+  grd.addColorStop(1.0, 'rgba(255,220,170,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: makeGlowTexture(),
+  color: 0xffeccb,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  depthTest: false,
+  fog: false,
+  opacity: 0.65
+}));
+sunGlow.position.copy(SET.sunDirection).multiplyScalar(7000);
+sunGlow.scale.setScalar(2600);
+sunGlow.renderOrder = -90;
+scene.add(sunGlow);
+
+/* ---------------------------------------------------------------------
+   4. UPDATE + RENDER LOOP
+   ------------------------------------------------------------------ */
+function update(dt) {
+  // slow drift of the establishing camera, so the sky feels alive
+  const t = GAME.time;
+  const swayX = Math.sin(t * 0.055) * 10;
+  const swayY = Math.sin(t * 0.17) * 0.9;
+  camera.position.set(swayX, 12 + swayY, 38);
+  camera.lookAt(swayX * 1.6, 30 + Math.sin(t * 0.11) * 2.2, -1400);
+
+  // keep the sky dome and the sun bloom centred on the viewer
+  sky.position.copy(camera.position);
+  sunGlow.position.copy(camera.position).addScaledVector(SET.sunDirection, 7000);
+
+  // drifting clouds
+  for (let i = 0; i < clouds.length; i++) {
+    const c = clouds[i];
+    c.sprite.position.x += c.speed * dt;
+    if (c.sprite.position.x > 6200) c.sprite.position.x -= 12400;
+  }
+}
+
+const clock = new THREE.Clock();
+let booted = false;
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const dt = Math.min(clock.getDelta(), 0.05);   // clamp so tab-switches can't teleport time
+  GAME.dt = dt;
+  GAME.time += dt;
+
+  update(dt);
+  renderer.render(scene, camera);
+
+  if (!booted) {
+    booted = true;
+    const boot = document.getElementById('boot');
+    boot.classList.add('hidden');
+    setTimeout(() => boot.remove(), 800);
+  }
+}
+animate();
+
+/* ---------------------------------------------------------------------
+   5. RESIZE
+   ------------------------------------------------------------------ */
+function onResize() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, SET.pixelRatioCap));
+  renderer.setSize(width, height, false);
+}
+window.addEventListener('resize', onResize);
+window.addEventListener('orientationchange', onResize);
+
+// resume cleanly after the tab was hidden (no giant delta jump)
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) clock.getDelta();
+});
+</script>
+</body>
+</html>
