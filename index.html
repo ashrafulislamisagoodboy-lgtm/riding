@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 5</title>
+<title>Coastal Downhill — Part 6</title>
 <style>
   html, body {
     margin: 0;
@@ -2305,6 +2305,459 @@ scene.add(vegGroup);
     VEG.counts.drawCalls + ' draw calls · ' + VEG.counts.triangles + ' triangles'
   );
 })();
+
+/* ---------------------------------------------------------------------
+   5g. ROADSIDE PROPS (Part 6) — everything that follows the spline
+   ---------------------------------------------------------------------
+   Poles every 45 m on the seaward verge with three sagging wires, little
+   white guide posts along both edges, blue guardrail through the tight
+   bends, yellow double-arrow boards before them, and a red torii gate
+   standing across the road at the finish.
+
+   Every prop is stamped from the road frame: its yaw comes from the
+   tangent, so it always faces along the road, and its base height comes
+   from the terrain (or the shoulder surface), so nothing floats.
+   Repeats are InstancedMeshes; the torii and the signs are one-offs.
+   ------------------------------------------------------------------ */
+const PROPS = {
+  poleSpacing: 45,
+  poleCount: 0,
+  wireSegments: 0,
+  postCount: 0,
+  guardrailPanels: 0,
+  guardrailMeters: 0,
+  signCount: 0,
+  torii: null,
+  meshes: [],
+  items: {}
+};
+GAME.refs.props = PROPS;
+
+/* painted wood and painted steel — the two finishes the props need */
+const propWood = new THREE.MeshStandardMaterial({
+  vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.02
+});
+const propPaint = new THREE.MeshStandardMaterial({
+  vertexColors: true, flatShading: true, roughness: 0.44, metalness: 0.22
+});
+
+/* --- frame helpers -------------------------------------------------- */
+const _propTan = new THREE.Vector3();
+function propYaw(s) {
+  getTrackTangent(s, _propTan);
+  return Math.atan2(_propTan.x, _propTan.z);
+}
+function propAcross(s) {                        // unit "+X" of a yawed prop
+  getTrackTangent(s, _propTan);
+  return new THREE.Vector3(_propTan.z, 0, -_propTan.x).normalize();
+}
+/* y of the shoulder surface at a lateral offset from the road centre */
+function shoulderTopY(roadY, lat) {
+  const d = Math.abs(lat) - ROAD_HALF_WIDTH;
+  if (d <= 0) return roadY;
+  return roadY - 0.14 * Math.min(1, d / SHOULDER_WIDTH);
+}
+
+/* --- 1. power poles + wires ---------------------------------------- */
+const poleStations = [];
+for (let s = 22; s <= TRACK.length - 10; s += PROPS.poleSpacing) poleStations.push(s);
+
+(function buildPowerLine() {
+  /* one pole: tapered dark shaft, two cross arms, three ceramic caps */
+  const b = vegBuilder();
+  const wood = new THREE.Color(0x4a3526);
+  const woodLit = new THREE.Color(0x60492f);
+  const shaft = new THREE.CylinderGeometry(0.125, 0.20, 9.2, 6, 1, false);
+  b.add(shaft, new THREE.Matrix4().makeTranslation(0, 4.6, 0), wood, (c, v) => {
+    c.multiplyScalar(0.80 + 0.26 * clamp01(v.y / 9.2));   // dark at the foot
+  });
+  shaft.dispose();
+  const armA = new THREE.BoxGeometry(2.05, 0.13, 0.17);
+  b.add(armA, new THREE.Matrix4().makeTranslation(0, 8.55, 0), woodLit, null);
+  armA.dispose();
+  const armB = new THREE.BoxGeometry(1.55, 0.11, 0.15);
+  b.add(armB, new THREE.Matrix4().makeTranslation(0, 7.45, 0), woodLit, null);
+  armB.dispose();
+  for (const x of [-0.72, 0.72]) {
+    const g = new THREE.BoxGeometry(0.09, 0.62, 0.09);
+    b.add(g, new THREE.Matrix4().makeTranslation(x, 8.12, 0), wood, null);
+    g.dispose();
+  }
+  const ins = new THREE.CylinderGeometry(0.062, 0.085, 0.24, 6, 1, false);
+  const ceramic = new THREE.Color(0xdde6e9);
+  for (const x of [-0.88, 0, 0.88]) {
+    b.add(ins, new THREE.Matrix4().makeTranslation(x, 8.74, 0), ceramic, null);
+  }
+  ins.dispose();
+
+  const poleGeo = b.geometry();
+  const items = [];
+  const attach = [];            // 3 wire anchors per pole, in order
+  for (const s of poleStations) {
+    const p = getTrackPoint(s, 8.6, new THREE.Vector3());
+    const y = LAND.heightAt(p.x, p.z) - 0.12;
+    items.push({
+      x: p.x, y, z: p.z,
+      rotY: propYaw(s),
+      sx: 1, sy: 1, sz: 1,
+      tint: [1, 1, 1]
+    });
+    const across = propAcross(s);
+    for (const off of [-0.88, 0, 0.88]) {
+      attach.push(new THREE.Vector3(p.x, y + 8.90, p.z).addScaledVector(across, off));
+    }
+  }
+  PROPS.poleCount = items.length;
+  const mesh = makeInstancedMesh(poleGeo, propWood, items, 'power-poles', true);
+  scene.add(mesh);
+  PROPS.meshes.push(mesh);
+  PROPS.items.poles = items;
+  PROPS.items.wireAnchors = attach;
+
+  /* three wires, sagging between consecutive poles */
+  const verts = [];
+  const n = 8;
+  for (let i = 0; i < poleStations.length - 1; i++) {
+    const span = poleStations[i + 1] - poleStations[i];
+    const sag = 0.85 + span * 0.008;
+    for (let k = 0; k < 3; k++) {
+      const a = attach[i * 3 + k];
+      const c = attach[(i + 1) * 3 + k];
+      for (let j = 0; j < n; j++) {
+        const t0 = j / n, t1 = (j + 1) / n;
+        verts.push(
+          lerp(a.x, c.x, t0), lerp(a.y, c.y, t0) - sag * 4 * t0 * (1 - t0), lerp(a.z, c.z, t0),
+          lerp(a.x, c.x, t1), lerp(a.y, c.y, t1) - sag * 4 * t1 * (1 - t1), lerp(a.z, c.z, t1)
+        );
+      }
+    }
+  }
+  PROPS.wireSegments = verts.length / 6;
+  const wireGeo = new THREE.BufferGeometry();
+  wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  wireGeo.computeBoundingSphere();
+  const wireMat = new THREE.LineBasicMaterial({ color: 0x101014, transparent: true, opacity: 0.92 });
+  const wires = new THREE.LineSegments(wireGeo, wireMat);
+  wires.name = 'power-wires';
+  wires.frustumCulled = false;
+  scene.add(wires);
+  PROPS.meshes.push(wires);
+})();
+
+/* --- 2. white guide posts with orange / blue caps ------------------- */
+(function buildGuidePosts() {
+  const white = new THREE.Color(0xf3f6f7);
+  function postGeometry(capHex) {
+    const b = vegBuilder();
+    const body = new THREE.CylinderGeometry(0.055, 0.078, 0.92, 6, 1, false);
+    b.add(body, new THREE.Matrix4().makeTranslation(0, 0.46, 0), white, (c, v) => {
+      c.multiplyScalar(0.88 + 0.12 * clamp01(v.y / 0.92));
+    });
+    body.dispose();
+    const cap = new THREE.CylinderGeometry(0.075, 0.064, 0.21, 6, 1, false);
+    b.add(cap, new THREE.Matrix4().makeTranslation(0, 0.86, 0), new THREE.Color(capHex), null);
+    cap.dispose();
+    return b.geometry();
+  }
+  const orangeGeo = postGeometry(0xf07a22);
+  const blueGeo = postGeometry(0x2f7fe0);
+  const orange = [], blue = [];
+  const SPACING = 14;
+  let idx = 0;
+  for (let s = 9; s <= TRACK.length - 6; s += SPACING) {
+    for (const lat of [-6.05, 6.05]) {
+      const p = getTrackPoint(s, lat, new THREE.Vector3());
+      const roadY = getTrackPoint(s, 0, new THREE.Vector3()).y;
+      const item = {
+        x: p.x, y: shoulderTopY(roadY, lat) - 0.03, z: p.z,
+        rotY: propYaw(s), sx: 1, sy: 1, sz: 1, tint: [1, 1, 1]
+      };
+      ((idx % 2) === 0 ? orange : blue).push(item);
+    }
+    idx++;
+  }
+  PROPS.postCount = orange.length + blue.length;
+  PROPS.items.posts = orange.concat(blue);
+  const om = makeInstancedMesh(orangeGeo, propPaint, orange, 'guide-posts-orange', false);
+  const bm = makeInstancedMesh(blueGeo, propPaint, blue, 'guide-posts-blue', false);
+  scene.add(om, bm);
+  PROPS.meshes.push(om, bm);
+})();
+
+/* --- 3. blue guardrail through the tight bends --------------------- */
+(function buildGuardrails() {
+  /* find the stretches where the road bends hard */
+  const runs = [];
+  let run = null;
+  for (let s = 0; s <= TRACK.length; s += 2) {
+    const k = Math.abs(getCurvature(s));
+    if (k > 1 / 75) {
+      if (!run) run = { a: s, b: s };
+      else run.b = s;
+    } else if (run) { runs.push(run); run = null; }
+  }
+  if (run) runs.push(run);
+
+  const merged = [];
+  for (const r of runs) {
+    const last = merged[merged.length - 1];
+    if (last && r.a - last.b < 18) last.b = r.b;
+    else merged.push({ a: r.a, b: r.b });
+  }
+
+  const panelParts = vegBuilder();
+  const railBlue = new THREE.Color(0x2f74c8);
+  const railTop = new THREE.Color(0x63a6ea);
+  const panel = new THREE.BoxGeometry(0.10, 0.34, 2.66);
+  panelParts.add(panel, new THREE.Matrix4(), railBlue, (c, v) => {
+    c.lerp(railTop, clamp01((v.y + 0.17) / 0.34) * 0.55);
+  });
+  panel.dispose();
+  const panelGeo = panelParts.geometry();
+
+  const postGeo = new THREE.BoxGeometry(0.13, 1.0, 0.13);
+  postGeo.translate(0, 0.5, 0);        // grows upward from its base
+
+  const panels = [];
+  const posts = [];
+  const LAT = 6.95;
+  for (const r of merged) {
+    const a = Math.max(2, r.a - 8);
+    const b = Math.min(TRACK.length - 2, r.b + 8);
+    /* guardrails belong where the ground to the right falls away */
+    const mid = (a + b) * 0.5;
+    const edge = getTrackPoint(mid, 15, new THREE.Vector3());
+    const roadYmid = getTrackPoint(mid, 0, new THREE.Vector3()).y;
+    if (roadYmid - LAND.heightAt(edge.x, edge.z) < 1.0) continue;
+    PROPS.guardrailMeters += b - a;
+    for (let s = a; s < b; s += 2.6) {
+      const sm = s + 1.3;
+      const p = getTrackPoint(sm, LAT, new THREE.Vector3());
+      const roadY = getTrackPoint(sm, 0, new THREE.Vector3()).y;
+      panels.push({
+        x: p.x, y: roadY + 0.56, z: p.z,
+        rotY: propYaw(sm), sx: 1, sy: 1, sz: 1, tint: [1, 1, 1]
+      });
+    }
+    for (let s = a; s < b; s += 5.2) {
+      const sm = s + 2.6;
+      const p = getTrackPoint(sm, LAT, new THREE.Vector3());
+      const roadY = getTrackPoint(sm, 0, new THREE.Vector3()).y;
+      const ground = Math.min(LAND.heightAt(p.x, p.z), roadY);
+      const railBottom = roadY + 0.39;
+      const h = Math.max(0.35, railBottom - ground);
+      posts.push({
+        x: p.x, y: ground, z: p.z,
+        rotY: propYaw(sm), sx: 1, sy: h, sz: 1, tint: [1, 1, 1]
+      });
+    }
+  }
+  PROPS.guardrailPanels = panels.length;
+  if (panels.length) {
+    const pm = makeInstancedMesh(panelGeo, propPaint, panels, 'guardrail-rail', false);
+    const sm = makeInstancedMesh(postGeo, propPaint, posts, 'guardrail-posts', false);
+    scene.add(pm, sm);
+    PROPS.meshes.push(pm, sm);
+  }
+  PROPS.items.panels = panels;
+})();
+
+/* --- 4. yellow double-arrow boards before the sharp bends ---------- */
+function makeCurveSignTexture(dir) {
+  return canvasTexture(256, 256, (g, W, H) => {
+    g.clearRect(0, 0, W, H);
+    const cx = W * 0.5, cy = H * 0.5, r = 116;
+    /* yellow diamond with a black border */
+    g.beginPath();
+    g.moveTo(cx, cy - r); g.lineTo(cx + r, cy); g.lineTo(cx, cy + r); g.lineTo(cx - r, cy);
+    g.closePath();
+    g.fillStyle = '#f7c81c';
+    g.fill();
+    g.lineWidth = 9;
+    g.strokeStyle = '#141414';
+    g.stroke();
+    /* two fat arrows bending the way the road goes */
+    const drawArrow = (ox, oy, w, h) => {
+      const x0 = cx + ox, y0 = cy + oy;
+      const kneeX = x0, kneeY = y0 - h * 0.10;
+      const tipX = x0 + dir * w * 0.80, tipY = kneeY - h * 0.42;
+      const ang = Math.atan2(tipY - kneeY, tipX - kneeX);
+      /* shaft: upright, then a hard bend the way the road goes */
+      g.strokeStyle = '#141414';
+      g.lineWidth = w * 0.34;
+      g.beginPath();
+      g.moveTo(x0, y0 + h * 0.52);
+      g.lineTo(kneeX, kneeY);
+      g.lineTo(tipX - Math.cos(ang) * w * 0.42, tipY - Math.sin(ang) * w * 0.42);
+      g.stroke();
+      /* solid head */
+      const size = w * 0.62;
+      g.beginPath();
+      g.moveTo(tipX, tipY);
+      g.lineTo(tipX + Math.cos(ang + 2.25) * size, tipY + Math.sin(ang + 2.25) * size);
+      g.lineTo(tipX + Math.cos(ang - 2.25) * size, tipY + Math.sin(ang - 2.25) * size);
+      g.closePath();
+      g.fillStyle = '#141414';
+      g.fill();
+    };
+    drawArrow(-32, 30, 40, 104);
+    drawArrow(28, 34, 40, 104);
+  });
+}
+
+(function buildCurveSigns() {
+  const signs = [];
+  let current = null;
+  for (let s = 12; s < TRACK.length - 12; s += 2) {
+    const k = getCurvature(s);
+    const mag = Math.abs(k);
+    if (mag > 1 / 46) {
+      if (!current) {
+        current = { start: s, peak: s, dir: k > 0 ? 1 : -1, mag };
+        signs.push(current);
+      } else if (mag > current.mag) {
+        current.peak = s;
+        current.mag = mag;
+      }
+    } else {
+      current = null;
+    }
+  }
+
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x9aa2a8, roughness: 0.6, metalness: 0.35 });
+  const postGeo = new THREE.CylinderGeometry(0.055, 0.065, 2.5, 6);
+  postGeo.translate(0, 1.25, 0);
+  const plateGeo = new THREE.PlaneGeometry(1.30, 1.30);
+  const texRight = makeCurveSignTexture(1);
+  const texLeft = makeCurveSignTexture(-1);
+  const plateMat = (tex) => new THREE.MeshStandardMaterial({
+    map: tex, transparent: false, alphaTest: 0.5, side: THREE.DoubleSide,
+    roughness: 0.55, metalness: 0.05
+  });
+  const matRight = plateMat(texRight);
+  const matLeft = plateMat(texLeft);
+  PROPS.items.signs = signs;
+  PROPS.items.signTextures = { left: texLeft, right: texRight };
+
+  for (const sg of signs) {
+    const at = Math.max(6, sg.start - 34);
+    const p = getTrackPoint(at, 7.4, new THREE.Vector3());
+    const roadY = getTrackPoint(at, 0, new THREE.Vector3()).y;
+    const ground = Math.min(LAND.heightAt(p.x, p.z), roadY + 0.1);
+    const group = new THREE.Group();
+    group.name = 'curve-sign';
+    const post = new THREE.Mesh(postGeo, postMat);
+    post.position.set(p.x, ground - 0.1, p.z);
+    group.add(post);
+    const plate = new THREE.Mesh(plateGeo, sg.dir > 0 ? matRight : matLeft);
+    plate.position.set(p.x, ground + 1.95, p.z);
+    /* face oncoming traffic: the plate's +Z looks back down the road */
+    getTrackTangent(at, _propTan);
+    plate.rotation.y = Math.atan2(-_propTan.x, -_propTan.z);
+    group.add(plate);
+    scene.add(group);
+    PROPS.meshes.push(post, plate);
+    sg.at = at;
+    sg.position = p.clone();
+  }
+  PROPS.signCount = signs.length;
+})();
+
+/* --- 5. red torii gate across the road at the finish ---------------- */
+(function buildTorii() {
+  const at = Math.min(TRACK.finishDistance, TRACK.length - 2);
+  const centre = getTrackPoint(at, 0, new THREE.Vector3());
+  const tan = getTrackTangent(at, new THREE.Vector3()).normalize();
+  const across = new THREE.Vector3(tan.z, 0, -tan.x).normalize();
+
+  const b = vegBuilder();
+  const red = new THREE.Color(0xd23a26);
+  const redDeep = new THREE.Color(0xa82a1c);
+  const shade = (c, v) => {
+    const t = clamp01((v.y + 1.2) / 10.4);
+    c.lerp(redDeep, (1 - t) * 0.45);
+  };
+
+  /* pillars: tapered, leaning in towards the top, buried 1.2 m */
+  const PILLAR_X = 7.3, PILLAR_H = 9.9;
+  for (const sgn of [-1, 1]) {
+    const g = new THREE.CylinderGeometry(0.45, 0.62, PILLAR_H, 10, 1, false);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i);
+      const t = (y + PILLAR_H * 0.5) / PILLAR_H;
+      p.setX(i, p.getX(i) - sgn * 0.55 * t * t);      // tops lean inward
+    }
+    p.needsUpdate = true;
+    b.add(g, new THREE.Matrix4().makeTranslation(sgn * PILLAR_X, PILLAR_H * 0.5 - 1.2, 0), red, shade);
+    g.dispose();
+  }
+
+  /* kasagi: the top beam, rising at the ends */
+  const SEG = 9, SPAN = 10.9;
+  for (let i = 0; i < SEG; i++) {
+    const t = (i + 0.5) / SEG;
+    const x = lerp(-SPAN, SPAN, t);
+    const y = 9.0 + 0.62 * Math.pow(Math.abs(x) / SPAN, 2);
+    const slope = 2 * 0.62 * x / (SPAN * SPAN);
+    const g = new THREE.BoxGeometry((SPAN * 2) / SEG + 0.16, 0.52, 0.95);
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, 0),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.atan(slope))),
+      new THREE.Vector3(1, 1, 1)
+    );
+    b.add(g, m, red, shade);
+    g.dispose();
+  }
+
+  /* shimaki (under the top beam), nuki (lower beam), gakuzuka (plaque) */
+  const shimaki = new THREE.BoxGeometry(21.0, 0.40, 0.78);
+  b.add(shimaki, new THREE.Matrix4().makeTranslation(0, 8.52, 0), red, shade);
+  shimaki.dispose();
+  const nuki = new THREE.BoxGeometry(17.4, 0.42, 0.58);
+  b.add(nuki, new THREE.Matrix4().makeTranslation(0, 6.15, 0), red, shade);
+  nuki.dispose();
+  const gaku = new THREE.BoxGeometry(0.62, 2.05, 0.36);
+  b.add(gaku, new THREE.Matrix4().makeTranslation(0, 7.35, 0), red, shade);
+  gaku.dispose();
+  /* dark stone footing at each pillar */
+  const stone = new THREE.CylinderGeometry(0.92, 1.05, 0.7, 8);
+  for (const sgn of [-1, 1]) {
+    b.add(stone, new THREE.Matrix4().makeTranslation(sgn * PILLAR_X, -0.55, 0),
+      new THREE.Color(0x6f6a63), null);
+  }
+  stone.dispose();
+
+  const geo = b.geometry();
+  const mesh = new THREE.Mesh(geo, propPaint);
+  mesh.name = 'torii';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+
+  /* sit it on the terrain: use the lower of the two feet */
+  const footL = LAND.heightAt(centre.x - across.x * PILLAR_X, centre.z - across.z * PILLAR_X);
+  const footR = LAND.heightAt(centre.x + across.x * PILLAR_X, centre.z + across.z * PILLAR_X);
+  const baseY = Math.min(footL, footR, centre.y) - 0.15;
+  const basis = new THREE.Matrix4().makeBasis(across, WORLD_UP, tan);
+  mesh.quaternion.setFromRotationMatrix(basis);
+  mesh.position.set(centre.x, baseY, centre.z);
+  mesh.updateMatrix();
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  PROPS.meshes.push(mesh);
+  PROPS.torii = {
+    distance: at, baseY, centre: centre.clone(),
+    across: across.clone(), tangent: tan.clone(),
+    footL, footR, width: PILLAR_X * 2, height: 9.6
+  };
+})();
+
+console.log(
+  '[props] ' + PROPS.poleCount + ' power poles every ' + PROPS.poleSpacing + ' m · ' +
+  PROPS.wireSegments + ' wire segments · ' + PROPS.postCount + ' guide posts · ' +
+  PROPS.guardrailPanels + ' guardrail panels (' + PROPS.guardrailMeters.toFixed(0) + ' m) · ' +
+  PROPS.signCount + ' curve signs · torii at ' + PROPS.torii.distance.toFixed(1) + ' m'
+);
 
 /* the sun's shadow box follows the start of the stage for now */
 (function placeSunShadow() {
