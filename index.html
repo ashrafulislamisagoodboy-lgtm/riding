@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 7</title>
+<title>Coastal Downhill — Part 8</title>
 <style>
   html, body {
     margin: 0;
@@ -3089,6 +3089,523 @@ console.log(
   WET.intervals.map(iv => iv.start.toFixed(0) + '-' + iv.end.toFixed(0)).join(', ')
 );
 
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+/* ---------------------------------------------------------------------
+   5i. PLAYER — procedural anime girl on a longboard (Part 8)
+   ---------------------------------------------------------------------
+   No external model: everything is capsules, spheres and boxes, shaded
+   with a toon ramp so the rider keeps the cel look while the world stays
+   painterly. She stands at the start of the stage in a riding stance with
+   her back to the camera, so the chase camera in the next part sees the
+   hoodie, the bob and the board between her feet.
+
+   Local frame: +Z is forward down the road, +Y up, +X her right.
+   playerGroup
+     ├─ board        deck / grip / trucks / wheels
+     ├─ torso        hoodie body, hood, collar
+     │   ├─ head     skull, face, ears
+     │   │   └─ hair bob cap, back volume, fringe, side locks
+     │   ├─ leftArm  sleeve + hand
+     │   └─ rightArm sleeve + hand
+     ├─ leftLeg      thigh, shin, sock, shoe
+     └─ rightLeg
+   ------------------------------------------------------------------ */
+const PLAYER = {
+  group: new THREE.Group(),
+  parts: {},
+  distance: 3,
+  lateral: 0,
+  mirror: null,
+  height: 0
+};
+GAME.playerVisual = PLAYER;
+
+/* --- palette ------------------------------------------------------- */
+const P = {
+  skin: 0xf3d2bb,
+  skinShade: 0xe2b49b,
+  hair: 0x6d4526,
+  hairDark: 0x553420,
+  hoodie: 0x2f6fd0,
+  hoodieDark: 0x24549c,
+  hoodieLight: 0x4a86e0,
+  shorts: 0x1b1e24,
+  sock: 0xf4f7f8,
+  shoe: 0x14161a,
+  shoeSole: 0xd9dde1,
+  deck: 0xf58324,
+  deckEdge: 0xc9611a,
+  grip: 0x161616,
+  truck: 0xc6ccd3,
+  truckDark: 0x8e959d,
+  wheel: 0xdc3a2c,
+  eye: 0x2b1d18
+};
+
+/* four-step cel ramp — the classic anime two-tone plus a lit rim */
+const toonRamp = (function () {
+  const c = document.createElement('canvas');
+  c.width = 4; c.height = 1;
+  const g = c.getContext('2d');
+  g.fillStyle = '#5c5c5c'; g.fillRect(0, 0, 1, 1);
+  g.fillStyle = '#909090'; g.fillRect(1, 0, 1, 1);
+  g.fillStyle = '#cfcfcf'; g.fillRect(2, 0, 1, 1);
+  g.fillStyle = '#ffffff'; g.fillRect(3, 0, 1, 1);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.minFilter = THREE.NearestFilter;
+  t.magFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.needsUpdate = true;
+  return t;
+})();
+
+function toon(hex, extra) {
+  return new THREE.MeshToonMaterial(Object.assign({
+    color: hex,
+    gradientMap: toonRamp
+  }, extra || {}));
+}
+
+/* shared materials so the mirror rig only has to clone a handful */
+const MAT = {
+  skin: toon(P.skin),
+  skinShade: toon(P.skinShade),
+  hair: toon(P.hair),
+  hairDark: toon(P.hairDark),
+  hoodie: toon(P.hoodie),
+  hoodieDark: toon(P.hoodieDark),
+  hoodieLight: toon(P.hoodieLight),
+  shorts: toon(P.shorts),
+  sock: toon(P.sock),
+  shoe: toon(P.shoe),
+  shoeSole: toon(P.shoeSole),
+  deck: toon(P.deck),
+  deckEdge: toon(P.deckEdge),
+  grip: toon(P.grip),
+  /* the trucks are the one place a little metal beats a flat ramp */
+  truck: new THREE.MeshStandardMaterial({ color: P.truck, metalness: 0.78, roughness: 0.30 }),
+  truckDark: new THREE.MeshStandardMaterial({ color: P.truckDark, metalness: 0.60, roughness: 0.42 }),
+  wheel: toon(P.wheel),
+  eye: toon(P.eye),
+  mouth: toon(0xc4675f)
+};
+
+/* --- tiny geometry helpers ----------------------------------------- */
+function pMesh(geo, mat, x, y, z) {
+  const m = new THREE.Mesh(geo, mat);
+  if (x !== undefined) m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = false;
+  return m;
+}
+function capsuleMesh(radius, total, mat, radial) {
+  const len = Math.max(0.001, total - radius * 2);
+  return new THREE.Mesh(new THREE.CapsuleGeometry(radius, len, 3, radial || 10), mat);
+}
+function sphereMesh(radius, mat, wSeg, hSeg) {
+  return new THREE.Mesh(new THREE.SphereGeometry(radius, wSeg || 14, hSeg || 10), mat);
+}
+function boxMesh(w, h, d, mat) {
+  return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+}
+function roundedDeckShape(hw, hl, r) {
+  const s = new THREE.Shape();
+  const x = -hw, y = -hl, w = hw * 2, h = hl * 2;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);
+  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h);
+  s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+/* =====================================================================
+   the longboard
+   ===================================================================== */
+function buildBoard() {
+  const board = new THREE.Group();
+  board.name = 'board';
+
+  const DECK_L = 1.02, DECK_W = 0.27, DECK_R = 0.115, DECK_T = 0.020;
+  const deckBottom = 0.086;
+
+  const shape = roundedDeckShape(DECK_W * 0.5, DECK_L * 0.5, DECK_R);
+  const deckGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: DECK_T, bevelEnabled: true, bevelSize: 0.007,
+    bevelThickness: 0.005, bevelSegments: 1, curveSegments: 5, steps: 1
+  });
+  deckGeo.rotateX(-Math.PI / 2);
+  deckGeo.translate(0, deckBottom, 0);
+  const deck = pMesh(deckGeo, MAT.deck, 0, 0, 0);
+  board.add(deck);
+
+  /* black grip sheet on top, slightly inset, so the orange edge shows */
+  const gripShape = roundedDeckShape(DECK_W * 0.5 - 0.046, DECK_L * 0.5 - 0.050, DECK_R - 0.03);
+  const gripGeo = new THREE.ExtrudeGeometry(gripShape, {
+    depth: 0.005, bevelEnabled: false, curveSegments: 5, steps: 1
+  });
+  gripGeo.rotateX(-Math.PI / 2);
+  gripGeo.translate(0, deckBottom + DECK_T + 0.006, 0);
+  board.add(pMesh(gripGeo, MAT.grip, 0, 0, 0));
+
+  /* trucks: baseplate + hanger + axle, silver */
+  const axleGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.245, 8);
+  axleGeo.rotateZ(Math.PI / 2);
+  for (const z of [-0.335, 0.335]) {
+    board.add(pMesh(new THREE.BoxGeometry(0.085, 0.012, 0.085), MAT.truckDark, 0, deckBottom - 0.008, z));
+    board.add(pMesh(new THREE.BoxGeometry(0.075, 0.045, 0.052), MAT.truck, 0, deckBottom - 0.036, z));
+    board.add(pMesh(axleGeo, MAT.truck, 0, deckBottom - 0.052, z));
+    /* kingpin */
+    board.add(pMesh(new THREE.BoxGeometry(0.022, 0.03, 0.022), MAT.truckDark, 0, deckBottom - 0.062, z + 0.03));
+  }
+
+  /* four red wheels */
+  const wheelGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.046, 14);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.05, 8);
+  hubGeo.rotateZ(Math.PI / 2);
+  for (const z of [-0.335, 0.335]) {
+    for (const x of [-0.126, 0.126]) {
+      board.add(pMesh(wheelGeo, MAT.wheel, x, 0.055, z));
+      board.add(pMesh(hubGeo, MAT.truck, x, 0.055, z));
+    }
+  }
+  board.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  /* remember where a shoe should land */
+  board.userData.deckTop = deckBottom + DECK_T + 0.011;
+  return board;
+}
+
+/* =====================================================================
+   the rider
+   ===================================================================== */
+function buildRider() {
+  const root = new THREE.Group();
+  const parts = {};
+
+  /* ---------------- legs ---------------- */
+  function buildLeg(side) {
+    const hipX = side * 0.105;
+    const leg = new THREE.Group();
+    leg.name = side < 0 ? 'leftLeg' : 'rightLeg';
+    leg.position.set(hipX, 0.95, 0);
+
+    /* thigh: knee pushed forward, shin comes back to vertical */
+    const thigh = capsuleMesh(0.076, 0.34, MAT.skin);
+    thigh.position.set(0, -0.17, 0);
+    const thighPivot = new THREE.Group();
+    thighPivot.rotation.x = 0.21;
+    thighPivot.add(thigh);
+    leg.add(thighPivot);
+
+    const shin = new THREE.Group();
+    shin.position.set(0, -0.335, 0.053);
+    shin.rotation.x = -0.37;
+
+    const calf = capsuleMesh(0.06, 0.40, MAT.skin);
+    calf.position.set(0, -0.20, 0);
+    shin.add(calf);
+
+    /* white sock */
+    const sock = capsuleMesh(0.063, 0.15, MAT.sock);
+    sock.position.set(0, -0.36, 0);
+    shin.add(sock);
+    shin.add(pMesh(new THREE.CylinderGeometry(0.066, 0.063, 0.03, 10), MAT.sock, 0, -0.295, 0));
+
+    /* black shoe, turned across the deck like a real skate stance */
+    const foot = new THREE.Group();
+    foot.position.set(0, -0.44, 0.012);
+    foot.rotation.x = 0.14;
+    foot.rotation.y = side < 0 ? 1.28 : 0.98;
+    const shoe = boxMesh(0.115, 0.082, 0.255, MAT.shoe);
+    shoe.position.set(0, 0.045, 0.012);
+    foot.add(shoe);
+    const sole = boxMesh(0.122, 0.022, 0.262, MAT.shoeSole);
+    sole.position.set(0, 0.010, 0.012);
+    foot.add(sole);
+    const toe = sphereMesh(0.058, MAT.shoe, 10, 8);
+    toe.scale.set(1, 0.7, 0.8);
+    toe.position.set(0, 0.045, 0.14);
+    foot.add(toe);
+    shin.add(foot);
+
+    leg.add(shin);
+    leg.userData.shin = shin;
+    leg.userData.foot = foot;
+    return leg;
+  }
+  parts.leftLeg = buildLeg(-1);
+  parts.rightLeg = buildLeg(1);
+  root.add(parts.leftLeg, parts.rightLeg);
+
+  /* ---------------- shorts ---------------- */
+  const shorts = boxMesh(0.355, 0.24, 0.30, MAT.shorts);
+  shorts.position.set(0, 0.92, 0);
+  root.add(shorts);
+  const shortsTrim = boxMesh(0.365, 0.03, 0.31, MAT.hoodieDark);
+  shortsTrim.position.set(0, 1.03, 0);
+  root.add(shortsTrim);
+
+  /* ---------------- torso ---------------- */
+  const torso = new THREE.Group();
+  torso.name = 'torso';
+  torso.position.set(0, 0.96, 0);
+  torso.rotation.x = 0.10;                  // slight forward crouch
+  root.add(torso);
+  parts.torso = torso;
+
+  /* oversized hoodie: soft tapered drum */
+  const body = pMesh(new THREE.CylinderGeometry(0.215, 0.245, 0.44, 12, 1), MAT.hoodie, 0, 0.22, 0);
+  body.scale.z = 0.86;
+  torso.add(body);
+  const hemRing = pMesh(new THREE.CylinderGeometry(0.247, 0.247, 0.045, 12), MAT.hoodieDark, 0, 0.008, 0);
+  hemRing.scale.z = 0.86;
+  torso.add(hemRing);
+  /* chest panel catching the light */
+  const chest = pMesh(new THREE.CylinderGeometry(0.19, 0.215, 0.20, 12, 1, true), MAT.hoodieLight, 0, 0.30, 0);
+  chest.scale.z = 0.87;
+  torso.add(chest);
+
+  /* hood bunched behind the neck */
+  const hood = sphereMesh(0.175, MAT.hoodieDark, 14, 10);
+  hood.scale.set(1, 0.72, 0.92);
+  hood.position.set(0, 0.42, -0.13);
+  torso.add(hood);
+  const hoodLip = sphereMesh(0.115, MAT.hoodie, 12, 8);
+  hoodLip.scale.set(1.25, 0.5, 0.8);
+  hoodLip.position.set(0, 0.44, -0.05);
+  torso.add(hoodLip);
+
+  /* collar */
+  const collar = pMesh(new THREE.CylinderGeometry(0.105, 0.135, 0.09, 12, 1, true), MAT.hoodieDark, 0, 0.45, 0.005);
+  torso.add(collar);
+
+  /* neck */
+  torso.add(pMesh(new THREE.CylinderGeometry(0.052, 0.058, 0.10, 10), MAT.skinShade, 0, 0.47, 0));
+
+  /* ---------------- head ---------------- */
+  const head = new THREE.Group();
+  head.name = 'head';
+  head.position.set(0, 0.545, 0.005);
+  torso.add(head);
+  parts.head = head;
+
+  const skull = sphereMesh(0.185, MAT.skin, 16, 12);
+  skull.scale.set(1, 1.03, 0.98);
+  head.add(skull);
+  const jaw = sphereMesh(0.135, MAT.skin, 12, 10);
+  jaw.scale.set(0.94, 0.86, 0.95);
+  jaw.position.set(0, -0.085, 0.028);
+  head.add(jaw);
+
+  /* face — only really seen if the camera swings around, but it is there */
+  for (const sx of [-1, 1]) {
+    const eye = sphereMesh(0.040, MAT.eye, 12, 10);
+    eye.scale.set(0.86, 1.18, 0.55);
+    eye.position.set(sx * 0.070, -0.022, 0.170);
+    head.add(eye);
+    const shine = sphereMesh(0.014, MAT.sock, 8, 6);
+    shine.position.set(sx * 0.078, 0.006, 0.190);
+    head.add(shine);
+  }
+  const mouth = sphereMesh(0.016, MAT.mouth, 8, 6);
+  mouth.scale.set(1.7, 0.62, 0.42);
+  mouth.position.set(0, -0.100, 0.172);
+  head.add(mouth);
+
+  /* ---------------- hair: brown bob with back volume ---------------- */
+  const hair = new THREE.Group();
+  hair.name = 'hair';
+  head.add(hair);
+  parts.hair = hair;
+
+  /* cap over the skull, open at the face */
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.198, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.46),
+    MAT.hair
+  );
+  cap.position.set(0, 0.012, -0.016);
+  cap.scale.set(1.02, 1.05, 1.03);
+  hair.add(cap);
+
+  /* fringe swept across the forehead */
+  const fringe = new THREE.Mesh(
+    new THREE.SphereGeometry(0.196, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.26),
+    MAT.hairDark
+  );
+  fringe.position.set(0, 0.050, 0.008);
+  fringe.rotation.x = 0.13;
+  hair.add(fringe);
+
+  /* back volume: the bob's mass behind and below the skull */
+  const back = sphereMesh(0.196, MAT.hair, 16, 12);
+  back.scale.set(1.0, 0.95, 0.85);
+  back.position.set(0, -0.045, -0.075);
+  hair.add(back);
+  const nape = sphereMesh(0.15, MAT.hairDark, 12, 10);
+  nape.scale.set(1.02, 0.68, 0.72);
+  nape.position.set(0, -0.15, -0.055);
+  hair.add(nape);
+
+  /* two side locks framing the cheeks */
+  for (const sx of [-1, 1]) {
+    const lock = capsuleMesh(0.052, 0.26, MAT.hair, 8);
+    lock.position.set(sx * 0.163, -0.075, 0.012);
+    lock.rotation.z = sx * 0.10;
+    hair.add(lock);
+    const tip = sphereMesh(0.05, MAT.hair, 8, 6);
+    tip.scale.set(1, 0.8, 1);
+    tip.position.set(sx * 0.176, -0.195, 0.035);
+    hair.add(tip);
+  }
+  /* a couple of tufts on top for the anime silhouette */
+  for (const [tx, tz, tr, tilt] of [[-0.07, -0.02, 0.075, -0.35], [0.06, -0.05, 0.066, 0.4]]) {
+    const tuft = capsuleMesh(tr * 0.8, tr * 2.4, MAT.hairDark, 8);
+    tuft.position.set(tx, 0.16, tz);
+    tuft.rotation.z = tilt;
+    tuft.rotation.x = -0.2;
+    hair.add(tuft);
+  }
+
+  /* ---------------- arms ---------------- */
+  function buildArm(side) {
+    const arm = new THREE.Group();
+    arm.name = side < 0 ? 'leftArm' : 'rightArm';
+    arm.position.set(side * 0.245, 0.38, 0);
+    arm.rotation.z = side * -0.30;         // out from the body
+    arm.rotation.x = -0.14;                // a touch behind
+    arm.rotation.y = side * 0.12;
+
+    const sleeve = capsuleMesh(0.083, 0.30, MAT.hoodie);
+    sleeve.position.set(0, -0.15, 0);
+    arm.add(sleeve);
+    const cuff = pMesh(new THREE.CylinderGeometry(0.078, 0.072, 0.05, 10), MAT.hoodieDark, 0, -0.285, 0);
+    arm.add(cuff);
+
+    const forearm = new THREE.Group();
+    forearm.position.set(0, -0.30, 0);
+    forearm.rotation.x = 0.30;
+    const lower = capsuleMesh(0.07, 0.26, MAT.hoodie);
+    lower.position.set(0, -0.12, 0);
+    forearm.add(lower);
+    const wrist = pMesh(new THREE.CylinderGeometry(0.058, 0.055, 0.045, 10), MAT.hoodieDark, 0, -0.245, 0);
+    forearm.add(wrist);
+    const hand = sphereMesh(0.058, MAT.skin, 10, 8);
+    hand.scale.set(0.9, 1.1, 0.75);
+    hand.position.set(0, -0.30, 0.005);
+    forearm.add(hand);
+    arm.add(forearm);
+
+    arm.userData.forearm = forearm;
+    return arm;
+  }
+  parts.leftArm = buildArm(-1);
+  parts.rightArm = buildArm(1);
+  torso.add(parts.leftArm, parts.rightArm);
+
+  root.traverse((o) => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; }
+  });
+  return { root, parts };
+}
+
+/* =====================================================================
+   assemble, pose, place
+   ===================================================================== */
+const playerGroup = new THREE.Group();
+playerGroup.name = 'player';
+PLAYER.group = playerGroup;
+PLAYER.parts = {};
+
+(function assemblePlayer() {
+  const board = buildBoard();
+  playerGroup.add(board);
+  PLAYER.parts.board = board;
+
+  const rider = buildRider();
+  playerGroup.add(rider.root);
+
+  PLAYER.parts = Object.assign({ board }, rider.parts);
+  PLAYER.parts.root = rider.root;
+
+  /* riding stance: knees soft, weight forward, arms out for balance */
+  rider.parts.torso.rotation.x = 0.11;
+  rider.parts.torso.rotation.y = -0.10;
+  rider.parts.head.rotation.y = 0.10;
+
+  rider.parts.leftLeg.rotation.x = 0.06;
+  rider.parts.leftLeg.rotation.z = -0.03;
+  rider.parts.rightLeg.rotation.x = -0.04;
+  rider.parts.rightLeg.userData.shin.rotation.x = -0.24;
+
+  rider.parts.leftArm.rotation.x = -0.30;
+  rider.parts.leftArm.rotation.z = -0.42;
+  rider.parts.rightArm.rotation.x = 0.12;
+  rider.parts.rightArm.rotation.z = 0.38;
+
+  /* drop her until the soles of her shoes meet the grip tape */
+  playerGroup.updateMatrixWorld(true);
+  const footBox = new THREE.Box3().setFromObject(rider.root);
+  rider.root.position.y += board.userData.deckTop - footBox.min.y;
+
+  scene.add(playerGroup);
+  playerGroup.updateMatrixWorld(true);
+  PLAYER.height = new THREE.Box3().setFromObject(playerGroup).max.y - playerGroup.position.y;
+})();
+
+/* position on the spline, tangent-aligned */
+function placePlayer(distance, lateral) {
+  PLAYER.distance = distance;
+  if (lateral !== undefined) PLAYER.lateral = lateral;
+  const p = getTrackPoint(distance, PLAYER.lateral, new THREE.Vector3());
+  const t = getTrackTangent(distance, new THREE.Vector3());
+  playerGroup.position.set(p.x, p.y, p.z);
+  playerGroup.rotation.y = Math.atan2(t.x, t.z);
+}
+PLAYER.place = placePlayer;
+placePlayer(PLAYER.distance, 0);
+GAME.player.distance = PLAYER.distance;
+
+/* ---------------------------------------------------------------------
+   the camera rides behind her — her back to the lens, the road ahead
+   ------------------------------------------------------------------ */
+const CHASE = { back: 4.8, up: 2.20, lookAhead: 15, lookUp: 1.15 };
+const chaseLook = new THREE.Vector3();
+const chaseTan = new THREE.Vector3();
+function placeChaseCamera() {
+  getTrackTangent(PLAYER.distance, chaseTan);
+  camera.position.set(
+    playerGroup.position.x - chaseTan.x * CHASE.back,
+    playerGroup.position.y + CHASE.up,
+    playerGroup.position.z - chaseTan.z * CHASE.back
+  );
+  getTrackPoint(PLAYER.distance + CHASE.lookAhead, 0, chaseLook);
+  camera.lookAt(chaseLook.x, chaseLook.y + CHASE.lookUp, chaseLook.z);
+}
+PLAYER.placeCamera = placeChaseCamera;
+placeChaseCamera();
+
+/* mirrored copy for the wet road (Part 7 rig) */
+PLAYER.mirror = REFLECT.add(playerGroup);
+GAME.refs.playerGroup = playerGroup;
+GAME.refs.playerParts = PLAYER.parts;
+
+console.log(
+  '[player] procedural rider · groups: ' +
+  ['board', 'torso', 'head', 'hair', 'leftArm', 'rightArm', 'leftLeg', 'rightLeg']
+    .map(n => n + (PLAYER.parts[n] ? '✓' : '✗')).join(' ') +
+  ' · placed at ' + PLAYER.distance.toFixed(1) + ' m'
+);
+
 /* the sun's shadow box follows the start of the stage for now */
 (function placeSunShadow() {
   const start = getTrackPoint(0, 0, new THREE.Vector3());
@@ -3103,8 +3620,8 @@ console.log(
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
-  // The Part 2 verification camera is parked once by placeTrackCamera();
-  // Part 3 replaces it with the chase camera here.
+  // the camera rides behind the rider (Part 8); when she moves, it follows
+  placeChaseCamera();
 
   // keep the sky dome and the sun bloom centred on the viewer
   sky.position.copy(camera.position);
@@ -3128,6 +3645,12 @@ function update(dt) {
   if (LAND.oceanUniforms) LAND.oceanUniforms.uTime.value = GAME.time;
   // the mirror puddles ripple on the same clock
   if (WET.uniforms) WET.uniforms.uTime.value = GAME.time;
+
+  // the rider's reflection only exists on a wet stretch
+  if (PLAYER.mirror) {
+    REFLECT.sync(playerGroup, PLAYER.mirror);
+    REFLECT.update(PLAYER.distance, playerGroup.position.y + 0.02);
+  }
 }
 
 const clock = new THREE.Clock();
