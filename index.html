@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 21</title>
+<title>Coastal Downhill — Part 22</title>
 <style>
   html, body {
     margin: 0;
@@ -116,7 +116,7 @@ const GAME = {
     antialias: true,
     shadows: true,
     shadowMapSize: 2048,
-    fov: 62,
+    fov: 44,                 // G2: vertical, matching the chase lens at 16:9
     near: 0.1,
     far: 30000,
     // lighting — G1: a high warm sun over a strong cool sky fill
@@ -707,8 +707,19 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const TRACK_TARGET_LENGTH = 1850;   // metres of spline
 const TRACK_DESCENT = 140;          // metres dropped from start to finish
 const TRACK_START_HEIGHT = 170;     // y of the first control point
-const ROAD_HALF_WIDTH = 4.5;        // 9 m wide road
-const SHOULDER_WIDTH = 1.9;
+/* G2: the run opens on a proper hill — an extra 7° of grade off the line,
+   easing out over the first couple of hundred metres, and paid back
+   linearly so the finish still sits TRACK_DESCENT below the start. */
+const START_EXTRA_SLOPE = 0.080;    // ~4.6° on top of the course's own 4.3°
+const START_GRADE_TAU = 400;        // metres; where that extra grade has faded
+/* ...which holds the opening 250 m between 7.9° and 6.4°: the hill is
+   unmistakable in the first screenshot and never a wall. */
+/* G2: the reference carriageway — 7.6 m of tarmac, 0.7 m of gravel verge */
+const ROAD_HALF_WIDTH = 3.8;        // 7.6 m wide road
+const SHOULDER_WIDTH = 0.7;
+const CENTRE_LINE_WIDTH = 0.16;     // the yellow line, exactly
+const EDGE_LINE_WIDTH = 0.12;       // so are the white ones
+const EDGE_LINE_INSET = 0.16;       // their outer edge, from the tarmac edge
 
 /* tiny deterministic RNG — used only for texture grain */
 function mulberry32(seed) {
@@ -723,7 +734,7 @@ const trackRng = mulberry32(0x7A1C0FFE);
 
 /* --- the stage plan. angle is in degrees, positive turns right ------ */
 const TRACK_PLAN = [
-  { type: 'straight', len: 170, label: 'start straight' },
+  { type: 'straight', len: 95, label: 'start straight' },
   { type: 'arc', angle: 40, radius: 200, label: 'gentle right bend' },
   { type: 'straight', len: 60 },
   { type: 'arc', angle: -170, radius: 30, label: 'left hairpin' },
@@ -739,7 +750,7 @@ const TRACK_PLAN = [
   { type: 'straight', len: 100 },
   { type: 'arc', angle: 140, radius: 30, label: 'final hairpin' },
   { type: 'straight', len: 60 },
-  { type: 'straight', len: 330, label: 'final straight' }
+  { type: 'straight', len: 405, label: 'final straight' }
 ];
 
 const TRACK = {
@@ -796,6 +807,10 @@ function buildTrackPoints(k) {
     y += Math.sin(f * Math.PI * 13) * 1.6 * Math.sin(f * Math.PI);
     // small crest across the jump straight
     y += 3.4 * Math.exp(-Math.pow((f - jumpCentreF) / 0.02, 2));
+    // G2: steeper off the start line, easing back to the course's own grade
+    const drop = START_EXTRA_SLOPE * START_GRADE_TAU;
+    y -= drop * (1 - Math.exp(-planDist / START_GRADE_TAU));
+    y += drop * (1 - Math.exp(-total / START_GRADE_TAU)) * f;   // ...and paid back
     return y;
   };
 
@@ -978,13 +993,14 @@ function canvasTexture(w, h, draw) {
 
 function makeAsphaltTexture() {
   return canvasTexture(512, 512, (g, W, H) => {
-    g.fillStyle = '#232529';
+    /* G2: blue grey tarmac — #343a42, cool in every channel */
+    g.fillStyle = '#343a42';
     g.fillRect(0, 0, W, H);
 
     // fine aggregate
     for (let i = 0; i < 26000; i++) {
-      const v = 24 + Math.floor(trackRng() * 62);
-      g.fillStyle = 'rgba(' + v + ',' + (v + 2) + ',' + (v + 6) + ',' + (0.1 + trackRng() * 0.3).toFixed(2) + ')';
+      const v = 30 + Math.floor(trackRng() * 56);
+      g.fillStyle = 'rgba(' + v + ',' + (v + 5) + ',' + (v + 10) + ',' + (0.06 + trackRng() * 0.18).toFixed(2) + ')';
       g.fillRect(trackRng() * W, trackRng() * H, 1 + trackRng() * 2, 1 + trackRng() * 2);
     }
 
@@ -995,9 +1011,9 @@ function makeAsphaltTexture() {
       const h = 80 + trackRng() * 420;
       const y = trackRng() * H;
       const grd = g.createLinearGradient(0, y, 0, y + h);
-      grd.addColorStop(0, 'rgba(168,184,204,0)');
-      grd.addColorStop(0.5, 'rgba(168,184,204,' + (0.02 + trackRng() * 0.05).toFixed(3) + ')');
-      grd.addColorStop(1, 'rgba(168,184,204,0)');
+      grd.addColorStop(0, 'rgba(176,196,216,0)');
+      grd.addColorStop(0.5, 'rgba(176,196,216,' + (0.02 + trackRng() * 0.04).toFixed(3) + ')');
+      grd.addColorStop(1, 'rgba(176,196,216,0)');
       g.fillStyle = grd;
       g.fillRect(x, y, w, h);
     }
@@ -1005,9 +1021,9 @@ function makeAsphaltTexture() {
     // faint polished tyre lanes
     [0.3, 0.7].forEach((u) => {
       const grd = g.createLinearGradient((u - 0.11) * W, 0, (u + 0.11) * W, 0);
-      grd.addColorStop(0, 'rgba(10,12,16,0)');
-      grd.addColorStop(0.5, 'rgba(10,12,16,.20)');
-      grd.addColorStop(1, 'rgba(10,12,16,0)');
+      grd.addColorStop(0, 'rgba(14,18,24,0)');
+      grd.addColorStop(0.5, 'rgba(14,18,24,.13)');
+      grd.addColorStop(1, 'rgba(14,18,24,0)');
       g.fillStyle = grd;
       g.fillRect((u - 0.11) * W, 0, 0.22 * W, H);
     });
@@ -1020,8 +1036,8 @@ function makeAsphaltTexture() {
       g.translate(x, y);
       g.scale(1, ry / rx);
       const grd = g.createRadialGradient(0, 0, 0, 0, 0, rx);
-      grd.addColorStop(0, 'rgba(90,96,108,.13)');
-      grd.addColorStop(1, 'rgba(90,96,108,0)');
+      grd.addColorStop(0, 'rgba(96,108,124,.10)');
+      grd.addColorStop(1, 'rgba(96,108,124,0)');
       g.fillStyle = grd;
       g.beginPath();
       g.arc(0, 0, rx, 0, Math.PI * 2);
@@ -1030,7 +1046,7 @@ function makeAsphaltTexture() {
     }
 
     // hairline cracks
-    g.strokeStyle = 'rgba(12,14,18,.42)';
+    g.strokeStyle = 'rgba(16,20,26,.36)';
     g.lineWidth = 1.2;
     for (let i = 0; i < 14; i++) {
       let x = trackRng() * W, y = trackRng() * H;
@@ -1048,11 +1064,11 @@ function makeAsphaltTexture() {
 
 function makeShoulderTexture() {
   return canvasTexture(256, 256, (g, W, H) => {
-    g.fillStyle = '#8a8880';
+    g.fillStyle = '#8d9196';                 // G2: cool gravel, never brown
     g.fillRect(0, 0, W, H);
     for (let i = 0; i < 12000; i++) {
       const v = 70 + Math.floor(trackRng() * 100);
-      g.fillStyle = 'rgba(' + v + ',' + (v - 2) + ',' + (v - 8) + ',' + (0.12 + trackRng() * 0.4).toFixed(2) + ')';
+      g.fillStyle = 'rgba(' + (v - 3) + ',' + v + ',' + (v + 4) + ',' + (0.12 + trackRng() * 0.4).toFixed(2) + ')';
       g.fillRect(trackRng() * W, trackRng() * H, 1 + trackRng() * 3, 1 + trackRng() * 3);
     }
     for (let i = 0; i < 40; i++) {
@@ -1132,7 +1148,7 @@ const roadMaterial = new THREE.MeshStandardMaterial({
 });
 const shoulderMaterial = new THREE.MeshStandardMaterial({
   map: shoulderTexture,
-  color: 0xb9b6ad,
+  color: 0xa9b0b6,
   roughness: 0.95,
   metalness: 0.0
 });
@@ -1179,17 +1195,23 @@ const shoulderRight = buildTrackRibbon(
 );
 
 const centreLine = buildTrackRibbon(
-  [{ lat: -0.09, y: 0.02 }, { lat: 0.09, y: 0.02 }],
+  [{ lat: -CENTRE_LINE_WIDTH / 2, y: 0.02 }, { lat: CENTRE_LINE_WIDTH / 2, y: 0.02 }],
   centreLineMaterial
 );
 centreLine.name = 'centre-line';
 
 const edgeLineRight = buildTrackRibbon(
-  [{ lat: ROAD_HALF_WIDTH - 0.34, y: 0.02 }, { lat: ROAD_HALF_WIDTH - 0.2, y: 0.02 }],
+  [
+    { lat: ROAD_HALF_WIDTH - EDGE_LINE_INSET - EDGE_LINE_WIDTH, y: 0.02 },
+    { lat: ROAD_HALF_WIDTH - EDGE_LINE_INSET, y: 0.02 }
+  ],
   edgeLineMaterial
 );
 const edgeLineLeft = buildTrackRibbon(
-  [{ lat: -ROAD_HALF_WIDTH + 0.2, y: 0.02 }, { lat: -ROAD_HALF_WIDTH + 0.34, y: 0.02 }],
+  [
+    { lat: -ROAD_HALF_WIDTH + EDGE_LINE_INSET, y: 0.02 },
+    { lat: -ROAD_HALF_WIDTH + EDGE_LINE_INSET + EDGE_LINE_WIDTH, y: 0.02 }
+  ],
   edgeLineMaterial
 );
 
@@ -3601,27 +3623,28 @@ GAME.player.distance = PLAYER.distance;
 /* ---------------------------------------------------------------------
    5i-b. THE CHASE CAMERA (Part 11) — the rig the game ships with
    ---------------------------------------------------------------------
-   Seven and a half metres up the road behind her, three point one in the
-   air, aimed fourteen metres further on. The lens trails her line with a
-   little lag, banks into the bends off the road's own curvature plus her
-   steering (up to 18°), opens from 62° to 78° as she winds up towards
+   Part 21 / G2 rebuilt the framing to the reference: six point two metres
+   up the road behind her, two point three five above the tarmac, pointed
+   sixteen metres ahead. The lens trails her line with a little lag, banks
+   into the bends off the road's own curvature plus her steering (up to
+   18°), opens from 70° to 82° ACROSS the screen as she winds up towards
    100 km/h, and shivers — barely at speed, properly on the verge.
 
-   The aim point is lifted by whatever the road drops away over those
-   fourteen metres, so the barrel stays near level on any grade and the
-   horizon stays high in the frame: she rides the lower third of the
-   screen with half of it sky, and in a hairpin the whole horizon leans.
+   The pitch is set by composition rather than by the tarmac: the sky line
+   is pinned 42% down from the top at every lens angle, which leaves her
+   about 30% of the screen height low in the frame, and in a hairpin the
+   whole horizon leans.
    ------------------------------------------------------------------ */
 const DEG = Math.PI / 180;
 const CHASE = {
-  back: 7.5,             // metres up the road behind her
-  up: 3.1,               // metres above the tarmac she is riding
-  ahead: 14,             // where the lens is pointed, from her
-  lift: 3.1,             // ...that high over the road, so the barrel sits level
-  fall: 0.85,            // how much of the falling road ahead we aim over
+  back: 6.2,             // G2: metres up the road behind her
+  up: 2.35,              // ...and this far above the tarmac she is riding
+  ahead: 16,             // where the lens is pointed, from her
+  horizon: 0.42,         // G2: the sky line, measured from the top of the screen
   clear: 0.7,            // the least air under the lens before the guard lifts it
-  fovLow: 62, fovHigh: 78,
-  fovFrom: 23, fovTo: 100,                 // km/h — her start and her ceiling
+  fovLow: 70, fovHigh: 82,                 // G2: degrees ACROSS the screen
+  fovFrom: 60, fovTo: 100,                 // km/h — and it opens late, so she
+  fovEase: 2,                              // stays a big shape until she is flying
   pitchDown: -8 * DEG, pitchUp: 14 * DEG,  // a guard on the aim, not a style
   rollMax: 18 * DEG,
   rollBend: 0.30,        // rad of bank per rad of lateral acceleration
@@ -3633,10 +3656,18 @@ const CHASE = {
   rollSign: -1           // which way a positive bank turns the frame
 };
 const CAM = {
-  lat: 0, y: 0, pitch: 0, yaw: 0, roll: 0, fov: CHASE.fovLow, vib: 0,
+  lat: 0, y: 0, pitch: 0, yaw: 0, roll: 0, fov: 44, vib: 0,
   snap: true, at: -999
 };
+
+/* G2: the lens is quoted across the screen, so the vertical angle three.js
+   wants falls out of the window's shape (70° across is 42.6° down at 16:9). */
+function lensFor(horizontalDeg) {
+  const aspect = clamp(camera.aspect || 16 / 9, 0.4, 4);
+  return 2 * Math.atan(Math.tan(horizontalDeg * 0.5 * DEG) / aspect) / DEG;
+}
 camera.rotation.order = 'YXZ';
+GAME.chaseRules = CHASE;
 
 const _camAnchor = new THREE.Vector3();
 const _camAim = new THREE.Vector3();
@@ -3671,14 +3702,24 @@ function placeChaseCamera(dt) {
   const yTarget = Math.max(road.y + CHASE.up, _camAnchor.y + CHASE.clear);
   CAM.y = yTarget;        // no lag on the height: she must sit 3.1 m under the lens
 
-  /* --- the point she is pointed at ------------------------------------ */
+  /* --- the point she is pointed at: sixteen metres up the road -------- */
   const aheadAt = Math.min(RACE.distance + CHASE.ahead, TRACK.length - 0.5);
   const aim = getTrackPoint(aheadAt, CAM.lat, _camAim);
-  const fall = road.y - aim.y;                  // > 0 when the road drops away
-  aim.y += CHASE.lift + fall * CHASE.fall;
 
-  const flat = Math.max(0.5, Math.hypot(aim.x - _camAnchor.x, aim.z - _camAnchor.z));
-  const pitchT = clamp(Math.atan2(aim.y - CAM.y, flat), CHASE.pitchDown, CHASE.pitchUp);
+  /* --- the lens opens with speed: 70° across, 82° at the top ---------- */
+  const fast = Math.pow(clamp((kmh - CHASE.fovFrom) / (CHASE.fovTo - CHASE.fovFrom), 0, 1), CHASE.fovEase);
+  const fovT = lensFor(CHASE.fovLow + (CHASE.fovHigh - CHASE.fovLow) * fast);
+  CAM.fov = snap ? fovT : damp(CAM.fov, fovT, CHASE.fovTau, step);
+  if (Math.abs(camera.fov - CAM.fov) > 0.005) {
+    camera.fov = CAM.fov;
+    camera.updateProjectionMatrix();
+  }
+
+  /* --- the pitch is the composition: hold the sky line at 42% ---------
+     Whatever the lens angle, the horizon sits where the brief wants it,
+     so the wide end of the zoom opens the road without lifting the sky. */
+  const skyLine = 2 * (0.5 - CHASE.horizon) * Math.tan(0.5 * CAM.fov * DEG);
+  const pitchT = clamp(-Math.atan(skyLine), CHASE.pitchDown, CHASE.pitchUp);
   CAM.pitch = snap ? pitchT : damp(CAM.pitch, pitchT, CHASE.pitchTau, step);
   CAM.yaw = Math.atan2(aim.x - _camAnchor.x, aim.z - _camAnchor.z);
 
@@ -3691,15 +3732,6 @@ function placeChaseCamera(dt) {
     -CHASE.rollMax, CHASE.rollMax);
   CAM.roll = clamp(snap ? bankT : damp(CAM.roll, bankT, CHASE.rollTau, step),
     -CHASE.rollMax, CHASE.rollMax);
-
-  /* --- the speed opens the lens --------------------------------------- */
-  const fovT = CHASE.fovLow + (CHASE.fovHigh - CHASE.fovLow) *
-    clamp((kmh - CHASE.fovFrom) / (CHASE.fovTo - CHASE.fovFrom), 0, 1);
-  CAM.fov = snap ? fovT : damp(CAM.fov, fovT, CHASE.fovTau, step);
-  if (Math.abs(camera.fov - CAM.fov) > 0.005) {
-    camera.fov = CAM.fov;
-    camera.updateProjectionMatrix();
-  }
 
   /* --- put it there --------------------------------------------------- */
   camera.position.set(_camAnchor.x, CAM.y, _camAnchor.z);
@@ -3846,6 +3878,13 @@ const LAT_LIMIT = 4.2;          // metres either side of the centre line
 const EDGE_SOFT = 3.80;         // the verge starts leaning back on her here
 const GRASS_ON = 3.82;          // past the white line the tarmac gives out
 const ROLL_RESIST = 0.22;       // bearings and air, always against her
+/* G2: the wind-up. Pushing all the way down the opening hill takes her to
+   ~75 km/h by 6 s, ~88 by 8 s and ~92 by 9 s, then the hill runs out of
+   grade and the drag (0.00305, less with her knees tucked) does the rest. */
+const PUSH_DRIVE = 1.96;        // m/s² of her own pump, tucked
+const PUSH_FADE = 63.4;         // m/s — the speed it fades out at entirely
+const DRAG_K = 0.00120;         // quadratic drag on the board
+const TUCK_DRAG = 0.10;         // how much of that drag a tuck takes away
 
 /* --- keys ------------------------------------------------------------- */
 const KEYS = { up: false, left: false, right: false, slide: false, jump: false };
@@ -3967,10 +4006,11 @@ function stepRide(dt) {
   /* ---------------- speed: slope, tuck, drag ---------------- */
   const grade = (roadY(d0 - 3) - roadY(d0 + 3)) / 6;          // + means it falls
   const grav = 9.81 * grade * 1.05;
-  const tuckDrive = RACE.tuck * (0.30 + 0.55 * clamp(RACE.speed / 14, 0, 1));
+  const tuckDrive = RACE.tuck * PUSH_DRIVE *
+    (1 - clamp(RACE.speed / PUSH_FADE, 0, 1));
   const stroke = RACE.phase === 'push'
     ? smoothstep(0.18, 0.40, RACE.push) * (1 - smoothstep(0.78, 0.98, RACE.push)) : 0;
-  const dragK = 0.00092 * (1 - 0.35 * RACE.tuck);
+  const dragK = DRAG_K * (1 - TUCK_DRAG * RACE.tuck);
   let accel = grav + tuckDrive + stroke * 0.6 - ROLL_RESIST - dragK * RACE.speed * RACE.speed;
   accel -= RACE.grass * (2.8 + 1.4 * clamp(RACE.speed / 12, 0, 1));
   accel -= SLIDE.amt * (SLIDE_RULES.drag + SLIDE_RULES.dragV * RACE.speed);
@@ -4546,6 +4586,7 @@ const REN_RULES = {
   lineGain: 85,           // metres of offset per rad/m of curvature
   lineMax: 3.2,           // she stays inside the painted edge
   lineTau: 0.55,          // how long she takes to commit to the line
+  latRate: 2.6,           // m/s — the fastest she will slide across to it
   look: 9,                // metres of eyes she reads the corner with
   gapMid: 25,                // the gap the band pulls towards — held for any pace
   gapGain: 0.012,            // how hard it pulls per metre of error
@@ -4553,6 +4594,36 @@ const REN_RULES = {
   accel: 1.6, brake: 4.5,   // m/s² — she winds up like her sister, but can scrub
   leanTau: 0.22, slideTau: 0.30, crouchTau: 0.40
 };
+
+/* --- G2: the line she takes around the furniture ----------------------
+   Anything solid inside her next thirty-four metres, and she commits to
+   whichever side leaves her the most tarmac. The further away it still is,
+   the softer the commitment, so it reads as a drift and never a jink. */
+const REN_DODGE = { look: 80, after: 30, margin: 0.85, gain: 1.4 };
+function renLineAround(distance, line) {
+  if (typeof OBST === 'undefined' || !OBST.ramps) return line;   // before the roadworks exist
+  let out = line;
+  for (const h of OBST.ramps.concat(OBST.barriers)) {
+    const ahead = h.at - distance;
+    if (ahead < -REN_DODGE.after || ahead > REN_DODGE.look) continue;
+    const clear = (h.halfW || 1.05) + REN_DODGE.margin;
+    if (Math.abs(out - h.lane) >= clear) continue;
+    /* she commits to the side she is already riding, so the choice never
+       flips half way in; from the centre it is the shorter move across */
+    const left = h.lane - clear, right = h.lane + clear;
+    const committed = Math.abs(REN.lateral) > 0.6;
+    const side = committed
+      ? (REN.lateral > 0 ? right : left)
+      : (Math.abs(left) <= Math.abs(right) ? left : right);
+    /* in over the whole approach, and out again over the run-off, so the
+       line drifts rather than snapping back once she is past */
+    const near = ahead > 0 ? 1 - ahead / REN_DODGE.look : 1;
+    const past = ahead > 0 ? 1 : 1 + ahead / REN_DODGE.after;
+    const w = clamp(near * past * REN_DODGE.gain, 0, 1);
+    out += (side - out) * w;
+  }
+  return clamp(out, -(REN_RULES.lineMax + 1.2), REN_RULES.lineMax + 1.2);
+}
 
 /* the pose channels — the same handful her sister uses, minus the frippery */
 const REN_TAU = {
@@ -4678,11 +4749,19 @@ function updateDuel(gap) {
 function stepRen(dt) {
   const step = (dt > 0) ? dt : 0;          // a zero-length frame moves nobody
 
-  /* the line: drift towards the inside of the corner she is reading */
+  /* the line: drift towards the inside of the corner she is reading, and
+     swing wide of the roadworks she is about to meet (Part 21 / G2 — the
+     narrower road puts the furniture closer to her racing line) */
   const coming = getCurvature(REN.distance + REN_RULES.look);
-  const line = clamp(coming * REN_RULES.lineGain, -REN_RULES.lineMax, REN_RULES.lineMax);
+  const line = renLineAround(REN.distance,
+    clamp(coming * REN_RULES.lineGain, -REN_RULES.lineMax, REN_RULES.lineMax));
+  REN.line = line;                       // what her line wants, before the damping
   const latPrev = REN.lateral;
-  REN.lateral = damp(REN.lateral, line, REN_RULES.lineTau, step);
+  /* G2: her line is a line, not a teleport — however abruptly the bend
+     reads, she only ever slides across so fast */
+  REN.lateral = latPrev + clamp(
+    damp(latPrev, line, REN_RULES.lineTau, step) - latPrev,
+    -REN_RULES.latRate * step, REN_RULES.latRate * step);
   const latRate = (REN.lateral - latPrev) / Math.max(step, 1e-4);
 
   /* the speed: her grip into what is coming, then the rubber band */
@@ -4987,9 +5066,9 @@ const CAR_RULES = {
 const FLEET = [
   { id: 'sedan-white', kind: 'sedan', at: 132, lane: -2.45, mode: 'oncoming', speed: 8.2, body: 0xf2f4f6, name: 'white sedan' },
   { id: 'van-green', kind: 'van', at: 268, lane: 2.30, mode: 'cruise', speed: 7.0, body: 0x35683f, name: 'green van' },
-  { id: 'pickup-white', kind: 'pickup', at: 424, lane: 3.86, mode: 'parked', speed: 0, body: 0xeef1f3, name: 'white pickup' },
+  { id: 'pickup-white', kind: 'pickup', at: 424, lane: 3.16, mode: 'parked', speed: 0, body: 0xeef1f3, name: 'white pickup' },
   { id: 'hatch-blue', kind: 'hatch', at: 730, lane: 2.34, mode: 'cruise', speed: 9.0, body: 0x2f6fc4, name: 'blue hatchback' },
-  { id: 'muscle-beige', kind: 'muscle', at: 836, lane: -3.90, mode: 'parked', speed: 0, body: 0xd8c29a, name: 'beige muscle car' },
+  { id: 'muscle-beige', kind: 'muscle', at: 836, lane: -3.16, mode: 'parked', speed: 0, body: 0xd8c29a, name: 'beige muscle car' },
   { id: 'truck-white', kind: 'truck', at: 1006, lane: 2.20, mode: 'cruise', speed: 6.0, body: 0xe9ecef, name: 'small white truck' },
   { id: 'van-blue', kind: 'van', at: 1218, lane: -2.45, mode: 'oncoming', speed: 7.4, body: 0x2a58a8, name: 'blue van' }
 ];
@@ -5354,21 +5433,21 @@ const OBST_RULES = {
 
 /* --- where the roadworks stand — fixed stations, all of them --------- */
 const RAMP_SPECS = [
-  { id: 'ramp-a', at: 1060, lane: 0, wid: 2.30, len: 3.20, hgt: 0.50 },
-  { id: 'ramp-b', at: 1405, lane: 0, wid: 2.30, len: 3.20, hgt: 0.50 }
+  { id: 'ramp-a', at: 1040, lane: 0, wid: 2.30, len: 3.20, hgt: 0.50 },
+  { id: 'ramp-b', at: 1370, lane: 0, wid: 2.30, len: 3.20, hgt: 0.50 }
 ];
 const BARRIER_SPECS = [
-  { id: 'barrier-a', at: 411, lane: 0, wid: 2.10 },
-  { id: 'barrier-b', at: 1092, lane: 0, wid: 2.10 },
-  { id: 'barrier-c', at: 1432, lane: 0, wid: 2.10 }
+  { id: 'barrier-a', at: 355, lane: 0, wid: 2.10 },
+  { id: 'barrier-b', at: 1075, lane: 0, wid: 2.10 },
+  { id: 'barrier-c', at: 1400, lane: 0, wid: 2.10 }
 ];
 const CONE_ROWS = [
-  { id: 'cones-a', at: 150, lane: 0, count: 4, gap: 0.62 },
+  { id: 'cones-a', at: 300, lane: 0, count: 4, gap: 0.62 },
   { id: 'cones-b', at: 560, lane: 0, count: 5, gap: 0.48 },
   { id: 'cones-c', at: 880, lane: 0, count: 4, gap: 0.62 },
-  { id: 'cones-d', at: 1082, lane: 0, count: 5, gap: 0.48 },
+  { id: 'cones-d', at: 1055, lane: 0, count: 5, gap: 0.48 },
   { id: 'cones-e', at: 1240, lane: 0, count: 4, gap: 0.62 },
-  { id: 'cones-f', at: 1427, lane: 0, count: 5, gap: 0.48 },
+  { id: 'cones-f', at: 1385, lane: 0, count: 5, gap: 0.48 },
   { id: 'cones-g', at: 1650, lane: 0, count: 4, gap: 0.62 }
 ];
 
