@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 14</title>
+<title>Coastal Downhill — Part 15</title>
 <style>
   html, body {
     margin: 0;
@@ -3837,11 +3837,12 @@ const GRASS_ON = 3.82;          // past the white line the tarmac gives out
 const ROLL_RESIST = 0.22;       // bearings and air, always against her
 
 /* --- keys ------------------------------------------------------------- */
-const KEYS = { up: false, left: false, right: false };
+const KEYS = { up: false, left: false, right: false, slide: false };
 const KEYMAP = {
   ArrowUp: 'up', KeyW: 'up',
   ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right'
+  ArrowRight: 'right', KeyD: 'right',
+  Space: 'slide', ' ': 'slide'
 };
 function onKey(e, down) {
   const k = KEYMAP[e.code] || KEYMAP[e.key];
@@ -3868,7 +3869,7 @@ const SPEED_LABEL = (function buildSpeedLabel() {
   const big = document.createElement('span');
   big.textContent = '0 km/h';
   const sub = document.createElement('div');
-  sub.textContent = 'tuck ▲ · steer ◀ ▶';
+  sub.textContent = 'tuck ▲ · steer ◀ ▶ · hold space to slide';
   sub.style.cssText = 'margin-top:6px;font:600 11px/1 ui-monospace,monospace;letter-spacing:.08em;opacity:.62;text-transform:uppercase';
   wrap.appendChild(big);
   wrap.appendChild(sub);
@@ -3886,6 +3887,7 @@ const RACE = {
   steerInput: 0, tuck: 0, grass: 0, buzz: 0, accel: 0,
   hop: 0, vy: 0, airborne: false,
   lean: 0, slide: 0, crouch: 0, air: 0, armsUp: 0,
+  slideAmt: 0, slideTime: 0, slideDistance: 0,
   push: 0, out: 0, sweep: 0,
   ollie: 0,
   steer: 0
@@ -3931,14 +3933,15 @@ function stepRide(dt) {
   /* +1 = the left arrow. She rolls to +lateral (which is the road's right)
      and leans negative there, so one sign serves travel, lean and board. */
   const steerIn = (KEYS.left ? 1 : 0) - (KEYS.right ? 1 : 0);
-  RACE.steerInput = damp(RACE.steerInput, steerIn, 0.10, dt);
+  RACE.steerInput = damp(RACE.steerInput, steerIn, 0.10 - 0.055 * SLIDE.amt, dt);
   RACE.tuck = damp(RACE.tuck, KEYS.up ? 1 : 0, 0.22, dt);
 
   const d0 = RACE.distance;
   const sp0 = clamp(RACE.speed / 18, 0, 1);       // 0..1 of "fast"
 
   /* ---------------- lateral: steering + soft edges ---------------- */
-  const latRate = -RACE.steerInput * (3.4 - 1.9 * sp0) * (1 - 0.45 * RACE.grass);
+  const slideGain = 1 + SLIDE_RULES.steerBoost * SLIDE.amt;
+  const latRate = -RACE.steerInput * (3.4 - 1.9 * sp0) * (1 - 0.45 * RACE.grass) * slideGain;
   RACE.lateral += latRate * dt;
 
   /* the verge leans back on her the closer she gets to the edge */
@@ -3962,6 +3965,7 @@ function stepRide(dt) {
   const dragK = 0.00092 * (1 - 0.35 * RACE.tuck);
   let accel = grav + tuckDrive + stroke * 0.6 - ROLL_RESIST - dragK * RACE.speed * RACE.speed;
   accel -= RACE.grass * (2.8 + 1.4 * clamp(RACE.speed / 12, 0, 1));
+  accel -= SLIDE.amt * (SLIDE_RULES.drag + SLIDE_RULES.dragV * RACE.speed);
 
   RACE.speed = clamp(RACE.speed + accel * dt, 0, V_MAX);
 
@@ -4040,6 +4044,8 @@ function poseTargets(dt) {
   const sp = clamp(RACE.speed / 20, 0, 1);          // 0..1 of top speed
   const lean = RACE.lean;                           // rad, + turns left
   const slide = RACE.slide;
+  const manual = SLIDE.amt;                         // Part 15: the space-bar slide
+  const yawSign = (Math.abs(lean) > 0.06) ? -sgn(lean) : SLIDE.dir;
   const air = RACE.air;
   const up = RACE.armsUp;
   const glide = 1 - air;                            // grounded-ness
@@ -4060,7 +4066,7 @@ function poseTargets(dt) {
   const buzz = RACE.buzz;
   const buzzA = Math.sin(t * 47.0) * 0.6 + Math.sin(t * 70.0 + 1.1) * 0.4;
   const ride = Math.min(1, 0.18 + 0.40 * RACE.crouch + 0.30 * sp + 0.40 * tuck) * glide
-    + 0.55 * slide * glide;
+    + 0.55 * slide * glide + 0.28 * manual * glide;
   const crouchL = ride + 0.60 * out;              // the standing knee sinks
   const crouchR = ride + 0.10 * out;              // the pushing leg reaches down
   const crouch = ride + 0.60 * out;
@@ -4071,12 +4077,12 @@ function poseTargets(dt) {
   /* torso: leans into the turn, twists away on a slide, sits up to cheer */
   TP.torsoX = 0.26 * crouch + 0.15 * out - 0.12 * air - 0.26 * up + 0.02 * bob * sp
     + 0.26 * tuck + 0.02 * buzzA * buzz;
-  TP.torsoY = -lean * 0.26 - sgn(lean) * 0.55 * slide + 0.05 * out;
+  TP.torsoY = -lean * 0.26 - sgn(lean) * 0.55 * slide + yawSign * 0.46 * manual + 0.05 * out;
   TP.torsoZ = lean * 0.95 + 0.030 * buzzA * buzz;
 
   /* head: looks into the corner, sits up straight for the finish */
   TP.headX = -0.16 * crouch + 0.10 * air - 0.20 * up + 0.14 * tuck;
-  TP.headY = -lean * 0.45 + sgn(lean) * 0.30 * slide;
+  TP.headY = -lean * 0.45 + sgn(lean) * 0.30 * slide - yawSign * 0.26 * manual;
   TP.headZ = -lean * 0.30 - 0.035 * buzzA * buzz;
 
   /* legs: knees stay bent, tuck up in the air, straighten for the shove */
@@ -4089,11 +4095,11 @@ function poseTargets(dt) {
 
   /* arms: wide for balance, one up and one down through a carve,
      both to the sky at the finish */
-  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck;
+  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck + 0.42 * manual;
   TP.armLZ = -spread + lean * 0.32 - 2.15 * up + 0.05 * flutter * sp + 0.05 * buzzA * buzz;
   TP.armRZ = spread + lean * 0.32 + 2.15 * up - 0.05 * flutter * sp - 0.05 * buzzA * buzz;
-  TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out - 0.30 * tuck;
-  TP.armRX = -0.22 * sp - 0.28 * air + 0.10 * up - 0.26 * out - 0.30 * tuck;
+  TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out - 0.30 * tuck - 0.16 * manual;
+  TP.armRX = -0.22 * sp - 0.28 * air + 0.10 * up - 0.26 * out - 0.30 * tuck - 0.16 * manual;
   TP.armLY = -lean * 0.12;
   TP.armRY = -lean * 0.12;
   TP.foreL = 0.50 * sp + 0.30 * air - 0.30 * up + 0.12 * out;
@@ -4102,7 +4108,7 @@ function poseTargets(dt) {
   /* board: tips up on its edge through the turn, fishtails on a slide,
      nose up over an ollie */
   TP.boardZ = clamp(lean * 0.72, -0.45, 0.45);
-  TP.boardY = -sgn(lean) * 0.42 * slide;
+  TP.boardY = yawSign * Math.max(0.42 * slide, SLIDE_RULES.yaw * manual);
   TP.boardX = -0.20 * air;
 
   /* hair + hoodie trailing behind the speed, swinging through the turns */
@@ -5678,6 +5684,412 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
+   5n. SLIDING — hold space and throw the board sideways (Part 15)
+   ------------------------------------------------------------------
+   Above 45 km/h the space bar does what it does on a longboard: the back
+   end lets go. The board swings out about 55° across her line, her hips
+   go with it while her shoulders stay squarer, her arms open wide and she
+   drops into a deep crouch. The edges bite harder — the turn rate nearly
+   doubles, which is what lets her hold the inside of a hairpin instead of
+   running wide into the verge — and the slide scrubs speed off gradually
+   the whole way round, more of it the faster she is going.
+
+   Let go and the board straightens out smoothly rather than snapping.
+
+   Under the wheels a spray of white kicks up from the rear truck, thicker
+   and brighter the wetter the tarmac is. While she is sliding the clock
+   runs, the metres tick over, and every half second a slide-tick lands on
+   the scoring queue with what it was worth.
+
+   The first sharp bend gets a tutorial line forty metres out: hold space
+   to slide through the bend.
+   ------------------------------------------------------------------ */
+const SLIDE_RULES = {
+  enterSpeed: 45 / 3.6,     // where the space bar starts to work
+  holdSpeed: 33 / 3.6,      // ...and where it lets go again
+  yaw: 0.96,                // 55° of board swung across her line
+  tauIn: 0.13,              // how fast the board comes round
+  tauOut: 0.30,             // ...and how smoothly it straightens
+  steerBoost: 0.90,         // +90 % turn rate on the edges
+  drag: 0.30,               // m/s² of scrub at a standstill...
+  dragV: 0.045,             // ...plus this much per m/s of speed
+  tickEvery: 0.50,          // a score tick twice a second
+  tickRate: 0.40,           // points per km/h per tick
+  sprayRate: 30,            // grains a second off the rear truck...
+  sprayWet: 40              // ...and this many more of them on a wet road
+};
+
+const SLIDE = {
+  amt: 0,                   // 0..1, how far into the slide she is
+  active: false,
+  dir: 1,                   // which way the nose swings
+  time: 0,                  // seconds in the slide that is running
+  distance: 0,              // metres covered in it
+  best: 0, bestDistance: 0, // the longest so far
+  count: 0,                 // how many slides she has finished
+  score: 0,
+  ticks: 0,
+  tickAt: 0,
+  prevD: 0,
+  events: [],
+  _tick: [],
+  _end: [],
+  /* the scoring system hooks in here */
+  onSlideTick(fn) {
+    if (typeof fn === 'function') this._tick.push(fn);
+    return fn;
+  },
+  offSlideTick(fn) {
+    const i = this._tick.indexOf(fn);
+    if (i >= 0) this._tick.splice(i, 1);
+  },
+  onSlideEnd(fn) {
+    if (typeof fn === 'function') this._end.push(fn);
+    return fn;
+  },
+  offSlideEnd(fn) {
+    const i = this._end.indexOf(fn);
+    if (i >= 0) this._end.splice(i, 1);
+  }
+};
+
+/* --- the spray off the back truck ------------------------------------- */
+const SPRAY = {
+  max: 160,
+  head: 0,
+  frac: 0,
+  emitted: 0,
+  pos: null, vel: null, life: null, maxLife: null, size: null, fade: null,
+  points: null, geom: null, mat: null,
+  rng: mulberry32(0x51DE5),
+  _a: new THREE.Vector3(), _b: new THREE.Vector3(),
+  _fwd: new THREE.Vector3()
+};
+
+(function buildSpray() {
+  const n = SPRAY.max;
+  SPRAY.pos = new Float32Array(n * 3);
+  SPRAY.vel = new Float32Array(n * 3);
+  SPRAY.life = new Float32Array(n);
+  SPRAY.maxLife = new Float32Array(n);
+  SPRAY.size = new Float32Array(n);
+  SPRAY.fade = new Float32Array(n);
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(SPRAY.pos, 3));
+  g.setAttribute('aLife', new THREE.BufferAttribute(SPRAY.fade, 1));
+  g.setAttribute('aSize', new THREE.BufferAttribute(SPRAY.size, 1));
+
+  const m = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(0xf4f9ff) },
+      uOpacity: { value: 0.72 }
+    },
+    vertexShader: [
+      'attribute float aLife;',
+      'attribute float aSize;',
+      'varying float vLife;',
+      'void main() {',
+      '  vLife = aLife;',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  gl_PointSize = aSize * 300.0 / max(0.6, -mv.z);',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'varying float vLife;',
+      'uniform vec3 uColor;',
+      'uniform float uOpacity;',
+      'void main() {',
+      '  vec2 d = gl_PointCoord - vec2(0.5);',
+      '  float a = smoothstep(0.5, 0.10, length(d)) * clamp(vLife, 0.0, 1.0) * uOpacity;',
+      '  if (a < 0.01) discard;',
+      '  gl_FragColor = vec4(uColor, a);',
+      '}'
+    ].join('\n'),
+    transparent: true,
+    depthWrite: false,
+    depthTest: true
+  });
+
+  SPRAY.points = new THREE.Points(g, m);
+  SPRAY.points.name = 'slideSpray';
+  SPRAY.points.frustumCulled = false;
+  SPRAY.points.renderOrder = 4;
+  SPRAY.geom = g;
+  SPRAY.mat = m;
+  scene.add(SPRAY.points);
+})();
+
+function killSpray() {
+  for (let i = 0; i < SPRAY.max; i++) {
+    SPRAY.life[i] = 0;
+    SPRAY.fade[i] = 0;
+  }
+  SPRAY.frac = 0;
+  if (SPRAY.geom) SPRAY.geom.attributes.aLife.needsUpdate = true;
+}
+SPRAY.kill = killSpray;
+
+function spawnSpray(origin, wet, forward) {
+  const i = SPRAY.head;
+  SPRAY.head = (SPRAY.head + 1) % SPRAY.max;
+  const r = SPRAY.rng;
+  const jitter = function () { return r() * 2 - 1; };
+  const p = i * 3;
+  SPRAY.pos[p] = origin.x + jitter() * 0.10;
+  SPRAY.pos[p + 1] = origin.y + 0.01 + r() * 0.05;
+  SPRAY.pos[p + 2] = origin.z + jitter() * 0.10;
+  /* kicked back off the wheels, up and out */
+  const back = 1.0 + 2.4 * r();
+  const out = (0.5 + 1.5 * r()) * (1 + 0.45 * wet);
+  const up = 0.8 + 1.3 * r();
+  SPRAY.vel[p] = -forward.x * back + jitter() * out;
+  SPRAY.vel[p + 1] = up;
+  SPRAY.vel[p + 2] = -forward.z * back + jitter() * out;
+  const life = 0.30 + 0.36 * r();
+  SPRAY.life[i] = life;
+  SPRAY.maxLife[i] = life;
+  SPRAY.fade[i] = 1;
+  SPRAY.size[i] = (0.17 + 0.19 * r()) * (1 + 0.50 * wet);
+  SPRAY.emitted++;
+}
+
+function stepSpray(dt) {
+  for (let i = 0; i < SPRAY.max; i++) {
+    if (SPRAY.life[i] <= 0) continue;
+    SPRAY.life[i] -= dt;
+    if (SPRAY.life[i] <= 0) { SPRAY.fade[i] = 0; continue; }
+    SPRAY.fade[i] = SPRAY.life[i] / SPRAY.maxLife[i];
+    const p = i * 3;
+    SPRAY.vel[p + 1] -= 7.5 * dt;
+    const drag = Math.max(0, 1 - 1.7 * dt);
+    SPRAY.vel[p] *= drag;
+    SPRAY.vel[p + 2] *= drag;
+    SPRAY.pos[p] += SPRAY.vel[p] * dt;
+    SPRAY.pos[p + 1] += SPRAY.vel[p + 1] * dt;
+    SPRAY.pos[p + 2] += SPRAY.vel[p + 2] * dt;
+  }
+  if (SPRAY.geom) {
+    SPRAY.geom.attributes.position.needsUpdate = true;
+    SPRAY.geom.attributes.aLife.needsUpdate = true;
+    SPRAY.geom.attributes.aSize.needsUpdate = true;
+  }
+}
+
+/* --- the tutorial line at the first sharp bend ------------------------ */
+const TUT = (function findFirstSharpBend() {
+  let bend = 0;
+  for (let d = 20; d < TRACK.length - 40; d += 2) {
+    if (Math.abs(getCurvature(d)) >= 0.020) { bend = d; break; }
+  }
+  return {
+    bend: bend,
+    at: Math.max(40, bend - 40),   // forty metres of warning
+    shown: false,
+    visible: false,
+    until: 0,
+    tick: 0
+  };
+})();
+
+const TUTORIAL_TEXT = 'Hold space to slide through the bend.';
+const TUTORIAL = (function buildTutorial() {
+  const el = document.createElement('div');
+  el.id = 'slide-tutorial';
+  el.style.cssText = [
+    'position:fixed', 'left:50%', 'top:16%', 'transform:translate(-50%,-50%)',
+    'z-index:22', 'padding:14px 26px 15px',
+    'background:rgba(9,20,38,.72)', 'border:1px solid rgba(180,214,255,.35)',
+    'border-radius:14px', 'backdrop-filter:blur(6px)',
+    'font:600 20px/1.25 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+    'letter-spacing:.01em', 'color:#eaf4ff',
+    'text-shadow:0 2px 14px rgba(2,10,22,.85)',
+    'box-shadow:0 10px 40px rgba(2,10,24,.45)',
+    'opacity:0', 'pointer-events:none', 'user-select:none',
+    'transition:opacity .45s ease'
+  ].join(';');
+  const key = document.createElement('b');
+  key.textContent = 'Hold space to slide through the bend.';
+  key.style.cssText = 'font-weight:700;color:#fff;letter-spacing:.02em';
+  const tail = document.createElement('span');
+  tail.textContent = ' ▲ the back end lets go, the edges bite';
+  tail.style.cssText = 'display:block;margin-top:7px;font:600 11px/1.3 ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;opacity:.62';
+  el.appendChild(key);
+  el.appendChild(tail);
+  document.body.appendChild(el);
+  return el;
+})();
+
+function setTutorial(on) {
+  if (!TUTORIAL) return;
+  TUTORIAL.style.opacity = on ? '1' : '0';
+}
+
+/* --- one frame of sliding --------------------------------------------- */
+function stepSlide(dt) {
+  const step = (dt > 0) ? dt : 0;
+  const wet = (WET.isWetAt && WET.isWetAt(RACE.distance)) ? 1 : 0;
+
+  /* --- the state: on above 45 km/h, off when she lets go --------------- */
+  const floor = (SLIDE.amt > 0.25) ? SLIDE_RULES.holdSpeed : SLIDE_RULES.enterSpeed;
+  const want = !!KEYS.slide && RACE.phase === 'ride' && !RACE.airborne && RACE.speed >= floor;
+  SLIDE.amt = damp(SLIDE.amt, want ? 1 : 0, want ? SLIDE_RULES.tauIn : SLIDE_RULES.tauOut, step);
+  if (want) {
+    /* which way the nose goes: into the turn she is already in */
+    if (Math.abs(RACE.lean) > 0.06) SLIDE.dir = -sgn(RACE.lean);
+    else if (Math.abs(RACE.steerInput) > 0.05) SLIDE.dir = -sgn(RACE.steerInput);
+  }
+
+  /* --- the clock, the metres and the ticks ---------------------------- */
+  const travelled = Math.max(0, RACE.distance - SLIDE.prevD);
+  SLIDE.prevD = RACE.distance;
+
+  if (SLIDE.amt >= 0.5) {
+    if (!SLIDE.active) {
+      SLIDE.active = true;
+      SLIDE.time = 0;
+      SLIDE.distance = 0;
+      SLIDE.tickAt = 0;
+    }
+    SLIDE.time += step;
+    SLIDE.distance += travelled;
+    if (SLIDE.time - SLIDE.tickAt >= SLIDE_RULES.tickEvery) {
+      SLIDE.tickAt += SLIDE_RULES.tickEvery;
+      fireSlideTick(wet);
+    }
+  } else if (SLIDE.active && SLIDE.amt < 0.25) {
+    SLIDE.active = false;
+    fireSlideEnd();
+  }
+
+  RACE.slideAmt = SLIDE.amt;
+  RACE.slideTime = SLIDE.time;
+  RACE.slideDistance = SLIDE.distance;
+
+  /* --- the spray ------------------------------------------------------ */
+  if (SPRAY.points) {
+    SPRAY.mat.uniforms.uOpacity.value = 0.60 + 0.30 * wet;
+    if (SLIDE.amt > 0.12 && RACE.speed > 6) {
+      const rate = (SLIDE_RULES.sprayRate + SLIDE_RULES.sprayWet * wet) * SLIDE.amt * clamp(RACE.speed / 22, 0, 1.2);
+      SPRAY.frac += rate * step;
+      let n = Math.floor(SPRAY.frac);
+      SPRAY.frac -= n;
+      if (n > 0) {
+        playerGroup.updateMatrixWorld(true);
+        SPRAY._fwd.set(0, 0, 1).transformDirection(playerGroup.matrixWorld);
+        SPRAY._a.set(-0.13, 0.035, -0.40).applyMatrix4(playerGroup.matrixWorld);
+        SPRAY._b.set(0.13, 0.035, -0.40).applyMatrix4(playerGroup.matrixWorld);
+        for (let i = 0; i < n; i++) {
+          spawnSpray((i % 2 ? SPRAY._b : SPRAY._a), wet, SPRAY._fwd);
+        }
+      }
+    }
+    stepSpray(step);
+  }
+
+  /* --- the tutorial line at the first sharp bend ---------------------- */
+  if (!TUT.shown && RACE.distance >= TUT.at) {
+    TUT.shown = true;
+    TUT.visible = true;
+    TUT.until = RACE.t + 7.0;
+    setTutorial(true);
+  }
+  if (TUT.visible) {
+    TUT.tick += step;
+    if (RACE.t > TUT.until || SLIDE.amt > 0.6) {
+      TUT.visible = false;
+      setTutorial(false);
+    }
+  }
+}
+
+/* --- the scoring side ------------------------------------------------- */
+function fireSlideTick(wet) {
+  const kmh = RACE.speed * KMH;
+  const points = Math.max(1, Math.round(
+    kmh * SLIDE_RULES.tickRate * SLIDE.amt * (1 + 0.35 * wet)
+  ));
+  SLIDE.score += points;
+  SLIDE.ticks++;
+  const ev = {
+    type: 'slide-tick',
+    points: points,
+    score: SLIDE.score,
+    time: RACE.t,
+    distance: RACE.distance,
+    speed: RACE.speed,
+    slideTime: SLIDE.time,
+    slideDistance: SLIDE.distance,
+    wet: wet
+  };
+  SLIDE.events.push(ev);
+  for (const fn of SLIDE._tick.slice()) fn(ev);
+  return ev;
+}
+
+function fireSlideEnd() {
+  SLIDE.count++;
+  if (SLIDE.time > SLIDE.best) SLIDE.best = SLIDE.time;
+  if (SLIDE.distance > SLIDE.bestDistance) SLIDE.bestDistance = SLIDE.distance;
+  const ev = {
+    type: 'slide-end',
+    time: RACE.t,
+    distance: RACE.distance,
+    slideTime: SLIDE.time,
+    slideDistance: SLIDE.distance,
+    best: SLIDE.best,
+    score: SLIDE.score
+  };
+  SLIDE.events.push(ev);
+  for (const fn of SLIDE._end.slice()) fn(ev);
+  return ev;
+}
+
+/* --- back to the state the page boots in ------------------------------ */
+SLIDE.reset = function (fresh) {
+  SLIDE.amt = 0;
+  SLIDE.active = false;
+  SLIDE.dir = 1;
+  SLIDE.time = 0;
+  SLIDE.distance = 0;
+  SLIDE.tickAt = 0;
+  SLIDE.prevD = RACE.distance;
+  RACE.slideAmt = 0;
+  RACE.slideTime = 0;
+  RACE.slideDistance = 0;
+  killSpray();
+  if (fresh) {
+    SLIDE.events.length = 0;
+    SLIDE.score = 0;
+    SLIDE.ticks = 0;
+    SLIDE.count = 0;
+    SLIDE.best = 0;
+    SLIDE.bestDistance = 0;
+    SPRAY.emitted = 0;
+    TUT.shown = false;
+    TUT.visible = false;
+    TUT.tick = 0;
+    setTutorial(false);
+  }
+};
+
+GAME.slide = SLIDE;
+GAME.stepSlide = stepSlide;
+GAME.slideRules = SLIDE_RULES;
+GAME.spray = SPRAY;
+GAME.tutorial = { el: TUTORIAL, at: TUT.at, bend: TUT.bend, text: TUTORIAL_TEXT, state: TUT };
+
+console.log(
+  '[slide] hold space above ' + Math.round(SLIDE_RULES.enterSpeed * 3.6) + ' km/h · board ' +
+  Math.round(SLIDE_RULES.yaw * 180 / Math.PI) + '° across the line · turn rate +' +
+  Math.round(SLIDE_RULES.steerBoost * 100) + ' % · ' + Math.round(1 / SLIDE_RULES.tickEvery) +
+  ' score ticks a second · spray from the rear truck, ' +
+  Math.round(SLIDE_RULES.sprayWet / SLIDE_RULES.sprayRate * 100) + ' % thicker when the road is wet · ' +
+  'first sharp bend at ' + TUT.bend.toFixed(0) + ' m'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
@@ -5686,6 +6098,7 @@ function update(dt) {
   stepRen(dt);                   // Part 12: the rival on the red deck
   stepTraffic(dt);               // Part 13: the cars already on the hill
   stepObstacles(dt);             // Part 14: cones, barriers and the ramps
+  stepSlide(dt);                 // Part 15: hold space and the back end lets go
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
