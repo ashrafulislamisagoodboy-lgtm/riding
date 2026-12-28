@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 18</title>
+<title>Coastal Downhill — Part 19</title>
 <style>
   html, body {
     margin: 0;
@@ -7143,11 +7143,850 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
+   5s. JUICE — water, dust and the wind at the edges (Part 19)
+   ------------------------------------------------------------------
+   Part 15's slide spray still kicks off the back truck. This is the rest
+   of it: the road has to answer her.
+
+     wet patches . white droplets off all four wheels as she rolls through
+                   one, and a low fan of wake spray off the tail
+     sliding .... a wide sideways curtain of water on the wet, a light
+                   scuff of dust on the dry
+     landing .... a ring of splash after a jump over water, a puff of dust
+                   over tarmac
+     85 km/h + .. thin white wind streaks at the edges of the screen
+
+   One particle cloud holds all of it. Each mote carries its own colour
+   and its own softness, so water is a crisp white bead and dust is a
+   hazy tan puff, and both are thrown, dragged and dropped by the same
+   step. Everything is seeded, so the same run throws the same spray.
+   ------------------------------------------------------------------ */
+const JUICE_RULES = {
+  max: 520,
+  splashRate: 54,           // droplets a second off the four wheels, in water
+  wakeRate: 26,             // the low fan behind the tail
+  splashMin: 3.0,           // m/s below which nothing is thrown
+  slideWetRate: 150,        // sideways off the back truck on a wet road
+  slideDryRate: 40,         // a light scuff of dust on dry tarmac
+  landDrops: 26,            // splash ring after a jump over water
+  landDust: 18,             // dust puff after a jump over tarmac
+  landAirMin: 0.10,         // shorter than this and it is just the wheels down
+  gravity: 9.2,
+  drag: 2.0,
+  dustGravity: 3.4,
+  dustDrag: 3.4,
+  windFrom: 85,             // km/h where the first streaks show
+  windFull: 101,            // ...and where they are at their strongest
+  windMax: 0.55
+};
+
+/* the four wheel contact points and the tail, in board space */
+const JUICE_WHEELS = [
+  [-0.126, 0.004, -0.335], [0.126, 0.004, -0.335],
+  [-0.126, 0.004, 0.335], [0.126, 0.004, 0.335]
+];
+const JUICE_TAIL = [0, 0.010, -0.470];
+
+const JUICE = {
+  head: 0,
+  emitted: 0,
+  rng: mulberry32(0x1CE19),
+  pos: null, vel: null, life: null, maxLife: null, size: null, fade: null, col: null, alpha: null,
+  points: null, geom: null, mat: null,
+  frac: { splash: 0, wake: 0, slide: 0 },
+  air: 0,                     // seconds in the air, so a landing knows how big it was
+  counts: { splash: 0, wake: 0, slideWet: 0, slideDry: 0, landWet: 0, landDry: 0 },
+  wheelHits: [0, 0, 0, 0],      // which of the four wheels threw it
+  lastLand: null,
+  _p: new THREE.Vector3(),
+  _d: new THREE.Vector3(),
+  _fwd: new THREE.Vector3(),
+  _side: new THREE.Vector3()
+};
+
+(function buildJuice() {
+  const n = JUICE_RULES.max;
+  JUICE.pos = new Float32Array(n * 3);
+  JUICE.vel = new Float32Array(n * 3);
+  JUICE.life = new Float32Array(n);
+  JUICE.maxLife = new Float32Array(n);
+  JUICE.size = new Float32Array(n);
+  JUICE.fade = new Float32Array(n);
+  JUICE.col = new Float32Array(n * 3);
+  JUICE.alpha = new Float32Array(n);
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(JUICE.pos, 3));
+  g.setAttribute('aLife', new THREE.BufferAttribute(JUICE.fade, 1));
+  g.setAttribute('aSize', new THREE.BufferAttribute(JUICE.size, 1));
+  g.setAttribute('aAlpha', new THREE.BufferAttribute(JUICE.alpha, 1));
+  g.setAttribute('aColor', new THREE.BufferAttribute(JUICE.col, 3));
+
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uOpacity: { value: 0.92 } },
+    vertexShader: [
+      'attribute float aLife;',
+      'attribute float aSize;',
+      'attribute float aAlpha;',
+      'attribute vec3 aColor;',
+      'varying float vLife;',
+      'varying float vAlpha;',
+      'varying vec3 vColor;',
+      'void main() {',
+      '  vLife = aLife;',
+      '  vAlpha = aAlpha;',
+      '  vColor = aColor;',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  gl_PointSize = aSize * 330.0 / max(0.6, -mv.z);',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform float uOpacity;',
+      'varying float vLife;',
+      'varying float vAlpha;',
+      'varying vec3 vColor;',
+      'void main() {',
+      '  vec2 d = gl_PointCoord - vec2(0.5);',
+      '  float a = smoothstep(0.5, 0.11, length(d)) * clamp(vLife, 0.0, 1.0) * vAlpha * uOpacity;',
+      '  if (a < 0.008) discard;',
+      '  gl_FragColor = vec4(vColor, a);',
+      '}'
+    ].join('\n'),
+    transparent: true,
+    depthWrite: false,
+    depthTest: true
+  });
+
+  JUICE.points = new THREE.Points(g, m);
+  JUICE.points.name = 'juice';
+  JUICE.points.frustumCulled = false;
+  JUICE.points.renderOrder = 5;
+  JUICE.geom = g;
+  JUICE.mat = m;
+  scene.add(JUICE.points);
+})();
+
+/* --- one mote --------------------------------------------------------- */
+function juiceEmit(x, y, z, vx, vy, vz, size, life, r, g, b, alpha) {
+  const i = JUICE.head;
+  JUICE.head = (JUICE.head + 1) % JUICE_RULES.max;
+  const p = i * 3;
+  JUICE.pos[p] = x;
+  JUICE.pos[p + 1] = y;
+  JUICE.pos[p + 2] = z;
+  JUICE.vel[p] = vx;
+  JUICE.vel[p + 1] = vy;
+  JUICE.vel[p + 2] = vz;
+  JUICE.life[i] = life;
+  JUICE.maxLife[i] = life;
+  JUICE.fade[i] = 1;
+  JUICE.size[i] = size;
+  JUICE.col[p] = r;
+  JUICE.col[p + 1] = g;
+  JUICE.col[p + 2] = b;
+  JUICE.alpha[i] = alpha;
+  JUICE.emitted++;
+  return i;
+}
+
+function juiceLive() {
+  let n = 0;
+  for (let i = 0; i < JUICE_RULES.max; i++) if (JUICE.life[i] > 0) n++;
+  return n;
+}
+
+function killJuice() {
+  for (let i = 0; i < JUICE_RULES.max; i++) {
+    JUICE.life[i] = 0;
+    JUICE.fade[i] = 0;
+    JUICE.alpha[i] = 0;
+  }
+  if (JUICE.geom) {
+    JUICE.geom.attributes.aLife.needsUpdate = true;
+    JUICE.geom.attributes.aAlpha.needsUpdate = true;
+  }
+}
+
+/* --- where the board is, and which way it is pointing ----------------- */
+function juiceBoard(ix) {
+  const local = ix < 0 ? JUICE_TAIL : JUICE_WHEELS[ix];
+  JUICE._p.set(local[0], local[1], local[2]);
+  if (RIG && RIG.board) RIG.board.localToWorld(JUICE._p);
+  return JUICE._p;
+}
+
+/* --- the water off the wheels, and the fan behind the tail ------------- */
+function juiceSplash(wetness) {
+  const r = JUICE.rng;
+  const jit = () => r() * 2 - 1;
+  const wheel = Math.floor(r() * 4);
+  JUICE.wheelHits[wheel]++;
+  const p = juiceBoard(wheel);
+  const pow = 0.55 + 0.45 * wetness;
+  juiceEmit(
+    p.x + jit() * 0.03, p.y + 0.01, p.z + jit() * 0.03,
+    JUICE._fwd.x * -(0.8 + 1.7 * r()) + jit() * (0.45 + 0.5 * pow),
+    0.85 + 1.35 * r(),
+    JUICE._fwd.z * -(0.8 + 1.7 * r()) + jit() * (0.45 + 0.5 * pow),
+    (0.052 + 0.058 * r()) * (1 + 0.35 * wetness),
+    0.26 + 0.26 * r(),
+    0.90 + 0.08 * r(), 0.95 + 0.04 * r(), 1.0,
+    0.92
+  );
+  JUICE.counts.splash++;
+}
+
+function juiceWake(wetness) {
+  const r = JUICE.rng;
+  const jit = () => r() * 2 - 1;
+  const p = juiceBoard(-1);
+  juiceEmit(
+    p.x + jit() * 0.10, p.y + 0.015 + 0.02 * r(), p.z + jit() * 0.06,
+    JUICE._fwd.x * -(2.4 + 2.2 * r()) + jit() * 0.9,
+    0.20 + 0.55 * r(),
+    JUICE._fwd.z * -(2.4 + 2.2 * r()) + jit() * 0.9,
+    0.10 + 0.09 * r(),
+    0.22 + 0.20 * r(),
+    0.84, 0.92, 1.0,
+    0.42 + 0.20 * wetness
+  );
+  JUICE.counts.wake++;
+}
+
+/* --- the sideways curtain (or the dust) off the back truck -------------- */
+function juiceSlideJet(wet) {
+  const r = JUICE.rng;
+  const jit = () => r() * 2 - 1;
+  const p = juiceBoard(r() < 0.5 ? 0 : 1);
+  if (wet) {
+    juiceEmit(
+      p.x + jit() * 0.04, p.y + 0.02, p.z + jit() * 0.05,
+      JUICE._side.x * (3.4 + 3.1 * r()) + JUICE._fwd.x * -(0.8 + 1.0 * r()),
+      1.05 + 1.25 * r(),
+      JUICE._side.z * (3.4 + 3.1 * r()) + JUICE._fwd.z * -(0.8 + 1.0 * r()),
+      0.065 + 0.075 * r(),
+      0.34 + 0.30 * r(),
+      0.92, 0.96, 1.0,
+      0.94
+    );
+    JUICE.counts.slideWet++;
+  } else {
+    juiceEmit(
+      p.x + jit() * 0.05, p.y + 0.015, p.z + jit() * 0.05,
+      JUICE._side.x * (0.8 + 1.5 * r()) + JUICE._fwd.x * -(0.5 + 0.9 * r()),
+      0.22 + 0.55 * r(),
+      JUICE._side.z * (0.8 + 1.5 * r()) + JUICE._fwd.z * -(0.5 + 0.9 * r()),
+      0.10 + 0.11 * r(),
+      0.44 + 0.36 * r(),
+      0.80 + 0.05 * r(), 0.74 + 0.04 * r(), 0.62 + 0.04 * r(),
+      0.26 + 0.10 * r()
+    );
+    JUICE.counts.slideDry++;
+  }
+}
+
+/* --- down from a jump: a ring of water, or a puff of dust -------------- */
+function juiceLanding(air, wetness) {
+  const r = JUICE.rng;
+  const jit = () => r() * 2 - 1;
+  const strength = clamp(air / 0.75, 0.4, 1.5);
+  const wet = wetness > 0.40;
+  const n = Math.max(4, Math.round((wet ? JUICE_RULES.landDrops : JUICE_RULES.landDust) * strength));
+  playerGroup.updateMatrixWorld(true);
+  JUICE._fwd.set(0, 0, 1).transformDirection(playerGroup.matrixWorld);
+  for (let k = 0; k < n; k++) {
+    const p = juiceBoard(k < n * 0.5 ? 0 : (k < n * 0.75 ? 1 : -1));
+    const ang = (k / n) * Math.PI * 2 + r() * 0.6;
+    const out = wet ? (1.2 + 1.9 * r()) : (0.45 + 0.95 * r());
+    const ox = Math.cos(ang) * out, oz = Math.sin(ang) * out;
+    if (wet) {
+      juiceEmit(
+        p.x + jit() * 0.05, p.y + 0.02, p.z + jit() * 0.05,
+        ox + JUICE._fwd.x * 0.3, 0.95 + 1.45 * r() * strength, oz + JUICE._fwd.z * 0.3,
+        (0.060 + 0.085 * r()) * (1 + 0.3 * (strength - 1)),
+        0.30 + 0.32 * r(),
+        0.92, 0.96, 1.0,
+        0.94
+      );
+      JUICE.counts.landWet++;
+    } else {
+      juiceEmit(
+        p.x + jit() * 0.06, p.y + 0.015, p.z + jit() * 0.06,
+        ox * 0.7, 0.22 + 0.55 * r() * strength, oz * 0.7,
+        (0.13 + 0.15 * r()) * (1 + 0.2 * (strength - 1)),
+        0.50 + 0.42 * r(),
+        0.80, 0.74, 0.62,
+        0.24 + 0.10 * r()
+      );
+      JUICE.counts.landDry++;
+    }
+  }
+  JUICE.lastLand = { air: air, wet: wet, dropped: n, at: RACE.distance, t: RACE.t };
+  if (typeof SOUND !== 'undefined' && SOUND && SOUND.splash) SOUND.splash(wet ? 1 + 0.4 * strength : 0.45);
+  return JUICE.lastLand;
+}
+
+/* --- the wind at the edges of the screen ------------------------------ */
+const WIND = (function buildWindStreaks() {
+  const st = document.createElement('style');
+  st.id = 'wind-styles';
+  st.textContent = [
+    '/* Part 19: the air she is pushing through, above 85 km/h */',
+    '#wind-streaks { position: fixed; inset: 0; z-index: 21; pointer-events: none;',
+    '  overflow: hidden; opacity: 0; mix-blend-mode: screen; }',
+    '#wind-streaks i { position: absolute; top: -10%; bottom: -10%; width: 46%;',
+    '  display: block; background-repeat: repeat; }',
+    '#wind-streaks .l { left: 0;',
+    '  -webkit-mask-image: linear-gradient(to right, #000 0%, rgba(0,0,0,.7) 20%, transparent 58%);',
+    '  mask-image: linear-gradient(to right, #000 0%, rgba(0,0,0,.7) 20%, transparent 58%);',
+    '  animation: wind-left linear infinite; }',
+    '#wind-streaks .r { right: 0;',
+    '  -webkit-mask-image: linear-gradient(to left, #000 0%, rgba(0,0,0,.7) 20%, transparent 58%);',
+    '  mask-image: linear-gradient(to left, #000 0%, rgba(0,0,0,.7) 20%, transparent 58%);',
+    '  animation: wind-right linear infinite; }',
+    '@keyframes wind-left { from { background-position: 0 0; } to { background-position: -220px 0; } }',
+    '@keyframes wind-right { from { background-position: 0 0; } to { background-position: 220px 0; } }'
+  ].join('\n');
+  document.head.appendChild(st);
+
+  const el = document.createElement('div');
+  el.id = 'wind-streaks';
+  el.setAttribute('aria-hidden', 'true');
+  const r = mulberry32(0x9A17D);
+  const layers = [
+    { gap: 54, w: 1.1, a: 0.42, dur: 0.62 },      // far, slow, faint
+    { gap: 38, w: 1.6, a: 0.55, dur: 0.44 },
+    { gap: 26, w: 2.2, a: 0.68, dur: 0.31 }       // near, fast, brightest
+  ];
+  const streaks = [];
+  for (const side of ['l', 'r']) {
+    for (const L of layers) {
+      const bar = document.createElement('i');
+      bar.className = side;
+      bar.style.backgroundImage = 'repeating-linear-gradient(97deg, rgba(255,255,255,0) 0 ' +
+        L.gap + 'px, rgba(255,255,255,' + L.a + ') ' + L.gap + 'px ' + (L.gap + L.w) + 'px, ' +
+        'rgba(255,255,255,0) ' + (L.gap + L.w) + 'px ' + (L.gap * 2) + 'px)';
+      bar.style.animationDuration = L.dur + 's';
+      bar.style.animationDelay = (-r() * 1.2).toFixed(2) + 's';
+      bar.style.opacity = String(0.5 + 0.5 * r());
+      el.appendChild(bar);
+      streaks.push(bar);
+    }
+  }
+  document.body.appendChild(el);
+
+  const api = {
+    el: el,
+    styles: st,
+    streaks: streaks,
+    strength: 0,
+    shown: null,
+    rules: JUICE_RULES
+  };
+  return api;
+})();
+
+function stepWind(kmh) {
+  const span = Math.max(1, JUICE_RULES.windFull - JUICE_RULES.windFrom);
+  const s = clamp((kmh - JUICE_RULES.windFrom) / span, 0, 1);
+  WIND.strength = s;
+  const want = (s * JUICE_RULES.windMax).toFixed(3);
+  if (WIND.shown !== want) {
+    WIND.shown = want;
+    WIND.el.style.opacity = want;
+  }
+  return s;
+}
+
+/* --- one frame of weather --------------------------------------------- */
+function stepJuice(dt) {
+  const step = dt > 0 ? dt : 0;
+  const wetness = (typeof WET !== 'undefined' && WET.wetnessAt) ? WET.wetnessAt(RACE.distance) : 0;
+  const kmh = RACE.speed * KMH;
+
+  stepWind(kmh);
+
+  /* a landing is a change of mind about being in the air */
+  if (RACE.airborne) {
+    JUICE.air += step;
+  } else if (JUICE.air > 0) {
+    const air = JUICE.air;
+    JUICE.air = 0;
+    if (air >= JUICE_RULES.landAirMin && RACE.speed > 3) juiceLanding(air, wetness);
+  }
+
+  const grounded = !RACE.airborne && RACE.hop <= 0.001;
+  const moving = RACE.speed > JUICE_RULES.splashMin && grounded;
+
+  /* the board's world matrix is only refreshed once, however much is thrown */
+  let worldFresh = false;
+  const ensureWorld = () => {
+    if (worldFresh) return;
+    worldFresh = true;
+    playerGroup.updateMatrixWorld(true);
+    JUICE._fwd.set(0, 0, 1).transformDirection(playerGroup.matrixWorld);
+  };
+
+  if (moving && wetness > 0.10) {
+    ensureWorld();
+
+    const mag = clamp(RACE.speed / 20, 0, 1.15) * wetness;
+
+    JUICE.frac.splash += JUICE_RULES.splashRate * mag * step;
+    let n = Math.floor(JUICE.frac.splash);
+    JUICE.frac.splash -= n;
+    for (let i = 0; i < n; i++) juiceSplash(wetness);
+
+    JUICE.frac.wake += JUICE_RULES.wakeRate * mag * step;
+    n = Math.floor(JUICE.frac.wake);
+    JUICE.frac.wake -= n;
+    for (let i = 0; i < n; i++) juiceWake(wetness);
+  }
+
+  if (grounded && moving && SLIDE.amt > 0.18) {
+    ensureWorld();
+    /* the tail goes out the way the nose does not */
+    const yawSign = (Math.abs(RACE.lean) > 0.06) ? -sgn(RACE.lean) : SLIDE.dir;
+    const side = -sgn(yawSign) || 1;
+    JUICE._side.set(side, 0, 0).transformDirection(playerGroup.matrixWorld);
+
+    const wetSlide = wetness > 0.40;
+    const rate = (wetSlide ? JUICE_RULES.slideWetRate : JUICE_RULES.slideDryRate) *
+      SLIDE.amt * clamp(RACE.speed / 18, 0, 1.2);
+    JUICE.frac.slide += rate * step;
+    let n = Math.floor(JUICE.frac.slide);
+    JUICE.frac.slide -= n;
+    for (let i = 0; i < n; i++) juiceSlideJet(wetSlide);
+  }
+
+  /* --- the motes themselves ------------------------------------------- */
+  for (let i = 0; i < JUICE_RULES.max; i++) {
+    if (JUICE.life[i] <= 0) continue;
+    JUICE.life[i] -= step;
+    if (JUICE.life[i] <= 0) { JUICE.fade[i] = 0; continue; }
+    JUICE.fade[i] = JUICE.life[i] / JUICE.maxLife[i];
+    const p = i * 3;
+    const soft = JUICE.col[p + 2] < 0.9;              // dust is the only brown
+    const g = soft ? JUICE_RULES.dustGravity : JUICE_RULES.gravity;
+    const drag = Math.max(0, 1 - (soft ? JUICE_RULES.dustDrag : JUICE_RULES.drag) * step);
+    JUICE.vel[p + 1] -= g * step;
+    if (soft) { JUICE.vel[p + 1] *= Math.max(0, 1 - 1.6 * step); }
+    JUICE.vel[p] *= drag;
+    JUICE.vel[p + 2] *= drag;
+    JUICE.pos[p] += JUICE.vel[p] * step;
+    JUICE.pos[p + 1] += JUICE.vel[p + 1] * step;
+    JUICE.pos[p + 2] += JUICE.vel[p + 2] * step;
+    if (JUICE.pos[p + 1] < 0) { JUICE.pos[p + 1] = 0; JUICE.vel[p + 1] *= -0.18; }
+  }
+
+  if (JUICE.geom) {
+    JUICE.geom.attributes.position.needsUpdate = true;
+    JUICE.geom.attributes.aLife.needsUpdate = true;
+    JUICE.geom.attributes.aSize.needsUpdate = true;
+    JUICE.geom.attributes.aAlpha.needsUpdate = true;
+    JUICE.geom.attributes.aColor.needsUpdate = true;
+  }
+
+  return step;
+}
+
+JUICE.reset = function () {
+  killJuice();
+  JUICE.head = 0;
+  JUICE.emitted = 0;
+  JUICE.frac.splash = 0;
+  JUICE.frac.wake = 0;
+  JUICE.frac.slide = 0;
+  JUICE.air = 0;
+  JUICE.lastLand = null;
+  for (const k in JUICE.counts) JUICE.counts[k] = 0;
+  JUICE.wheelHits = [0, 0, 0, 0];
+  JUICE.rng = mulberry32(0x1CE19);
+  WIND.strength = 0;
+  WIND.shown = null;
+  WIND.el.style.opacity = '0';
+};
+JUICE.live = juiceLive;
+JUICE.kill = killJuice;
+JUICE.landing = juiceLanding;
+JUICE.wind = WIND;
+JUICE.rules = JUICE_RULES;
+
+GAME.juice = JUICE;
+GAME.stepJuice = stepJuice;
+GAME.juiceRules = JUICE_RULES;
+GAME.windStreaks = WIND;
+
+console.log(
+  '[juice] water off the wheels and a wake behind the tail · a sideways curtain sliding wet, ' +
+  'dust sliding dry · a burst on landing · wind streaks from ' + JUICE_RULES.windFrom +
+  ' km/h · ' + JUICE_RULES.max + ' motes'
+);
+
+/* ---------------------------------------------------------------------
+   5t. SOUND — everything synthesised, nothing downloaded (Part 19)
+   ------------------------------------------------------------------
+   No audio files: an AudioContext, one seeded noise buffer and a handful
+   of filters and oscillators. Four beds run from the first click and are
+   mixed every frame —
+
+     wind ....... white noise through a lowpass that opens as she speeds
+                  up, and louder the faster she goes
+     roll ....... the board's own rumble: a bandpassed noise under the
+                  wind, rising with speed
+     hiss ....... the extra sizzle of tyres on water, only on a wet patch
+     scrape ..... the edge of the board on the road, only while sliding
+
+   — and five one-shots fire off the game's own events:
+
+     splash ..... landing, and the wheel spray on a wet road
+     chime ...... a trick landed clean
+     thud ....... a trick landed short
+     whoosh ..... a close pass
+     jingle ..... the finish line
+
+   Nothing starts before the first click or keystroke, because browsers
+   will not let it, and M mutes and unmutes the lot.
+   ------------------------------------------------------------------ */
+const SOUND_RULES = {
+  master: 0.85,
+  windPeak: 0.30,
+  windFrom: 240,            // Hz of the lowpass at a standstill...
+  windTo: 2200,             // ...and at the top of the hill
+  rollPeak: 0.16,
+  rollFrom: 150,
+  rollTo: 330,
+  hissPeak: 0.11,
+  scrapePeak: 0.20,
+  scrapeFrom: 1300,
+  scrapeTo: 2600,
+  splashPeak: 0.17,
+  splashGap: 0.075,         // never more than this many splashes a second
+  chimePeak: 0.16,
+  thudPeak: 0.14,
+  whooshPeak: 0.20,
+  jinglePeak: 0.17,
+  fadeIn: 0.12              // seconds for a bed to chase its new level
+};
+
+const SOUND = {
+  ctx: null,
+  master: null,
+  noise: null,
+  beds: {},
+  started: false,
+  muted: false,
+  finished: false,
+  lastSplash: -9,
+  lastChime: -9,
+  shots: { splash: 0, chime: 0, thud: 0, whoosh: 0, jingle: 0 },
+  levels: { wind: 0, roll: 0, hiss: 0, scrape: 0 },
+  rng: mulberry32(0x2C0FFEE),
+  chip: null
+};
+
+/* --- the noise, and the beds ------------------------------------------ */
+function soundNoise(ctx, seconds) {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  const r = mulberry32(0x2C0FFEE);
+  for (let i = 0; i < len; i++) data[i] = r() * 2 - 1;
+  return buf;
+}
+
+function soundBed(ctx, buffer, type, freq, q) {
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  src.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = type;
+  filter.frequency.value = freq;
+  if (filter.Q) filter.Q.value = q;
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(SOUND.master);
+  if (src.start) src.start(0);
+  return { src: src, filter: filter, gain: gain };
+}
+
+function soundUnlock() {
+  if (SOUND.ctx) {
+    if (SOUND.ctx.state === 'suspended' && SOUND.ctx.resume) SOUND.ctx.resume();
+    return SOUND.ctx;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  let ctx = null;
+  try { ctx = new AC(); } catch (err) { return null; }
+  SOUND.ctx = ctx;
+  SOUND.master = ctx.createGain();
+  SOUND.master.gain.value = SOUND.muted ? 0 : SOUND_RULES.master;
+  SOUND.master.connect(ctx.destination);
+  SOUND.noise = soundNoise(ctx, 2.0);
+  SOUND.beds.wind = soundBed(ctx, SOUND.noise, 'lowpass', SOUND_RULES.windFrom, 0.7);
+  SOUND.beds.roll = soundBed(ctx, SOUND.noise, 'bandpass', SOUND_RULES.rollFrom, 1.1);
+  SOUND.beds.hiss = soundBed(ctx, SOUND.noise, 'highpass', 3000, 0.6);
+  SOUND.beds.scrape = soundBed(ctx, SOUND.noise, 'bandpass', SOUND_RULES.scrapeFrom, 2.4);
+  SOUND.started = true;
+  soundChip();
+  return ctx;
+}
+
+/* --- one-shots -------------------------------------------------------- */
+function soundNoiseShot(dur, type, freq, q, peak, sweepTo) {
+  const ctx = SOUND.ctx;
+  if (!ctx) return null;
+  const now = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = SOUND.noise;
+  src.loop = false;
+  const filter = ctx.createBiquadFilter();
+  filter.type = type;
+  filter.frequency.setValueAtTime(freq, now);
+  if (sweepTo) filter.frequency.exponentialRampToValueAtTime(Math.max(40, sweepTo), now + dur);
+  if (filter.Q) filter.Q.value = q;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(peak, now + Math.min(0.02, dur * 0.25));
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(SOUND.master);
+  if (src.start) src.start(now, SOUND.rng() * 1.5);
+  if (src.stop) src.stop(now + dur + 0.02);
+  return { src: src, filter: filter, gain: gain };
+}
+
+function soundTone(freq, at, dur, peak, type) {
+  const ctx = SOUND.ctx;
+  if (!ctx) return null;
+  const now = ctx.currentTime + at;
+  const osc = ctx.createOscillator();
+  osc.type = type || 'sine';
+  osc.frequency.setValueAtTime(freq, now);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  osc.connect(gain);
+  gain.connect(SOUND.master);
+  if (osc.start) osc.start(now);
+  if (osc.stop) osc.stop(now + dur + 0.03);
+  return { osc: osc, gain: gain };
+}
+
+SOUND.splash = function (level) {
+  const ctx = SOUND.ctx;
+  if (!ctx) return null;
+  const now = ctx.currentTime;
+  if (now - SOUND.lastSplash < SOUND_RULES.splashGap) return null;
+  SOUND.lastSplash = now;
+  const lv = clamp(level === undefined ? 1 : level, 0, 1.6);
+  SOUND.shots.splash++;
+  return soundNoiseShot(0.16 + 0.12 * lv, 'bandpass', 1500 + 700 * lv, 0.8,
+    SOUND_RULES.splashPeak * (0.55 + 0.65 * lv), 700);
+};
+
+SOUND.chime = function (big) {
+  const ctx = SOUND.ctx;
+  if (!ctx) return null;
+  const now = ctx.currentTime;
+  if (now - SOUND.lastChime < 0.05) return null;
+  SOUND.lastChime = now;
+  SOUND.shots.chime++;
+  const notes = big ? [880, 1174.7, 1568] : [880, 1318.5];
+  notes.forEach((f, i) => soundTone(f, i * 0.055, 0.42 - i * 0.03, SOUND_RULES.chimePeak, 'sine'));
+  return notes.length;
+};
+
+SOUND.thud = function () {
+  const ctx = SOUND.ctx;
+  if (!ctx) return null;
+  SOUND.shots.thud++;
+  soundNoiseShot(0.13, 'lowpass', 260, 0.9, SOUND_RULES.thudPeak, 120);
+  soundTone(96, 0, 0.16, SOUND_RULES.thudPeak * 0.6, 'triangle');
+  return true;
+};
+
+SOUND.whoosh = function () {
+  const ctx = SOUND.ctx;
+  if (!ctx) return null;
+  SOUND.shots.whoosh++;
+  soundNoiseShot(0.42, 'bandpass', 420, 1.6, SOUND_RULES.whooshPeak, 1700);
+  return true;
+};
+
+SOUND.jingle = function () {
+  const ctx = SOUND.ctx;
+  if (!ctx) return null;
+  SOUND.shots.jingle++;
+  const tune = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+  tune.forEach((f, i) => soundTone(f, i * 0.13, 0.55, SOUND_RULES.jinglePeak, i % 2 ? 'triangle' : 'sine'));
+  soundTone(261.63, 0, 1.1, SOUND_RULES.jinglePeak * 0.7, 'sine');
+  return tune.length;
+};
+
+/* --- the mute chip in the HUD ----------------------------------------- */
+function soundChip() {
+  if (SOUND.chip || typeof document === 'undefined') return SOUND.chip;
+  const st = document.createElement('style');
+  st.id = 'sound-styles';
+  st.textContent = [
+    '/* Part 19: the one thing the HUD says about sound */',
+    '#hud-mute { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);',
+    '  padding: 7px 15px 8px; border-radius: 999px; background: rgba(12,30,58,.62);',
+    '  border: 1px solid rgba(180,214,255,.24); -webkit-backdrop-filter: blur(6px);',
+    '  backdrop-filter: blur(6px); color: #eaf3ff; font: 700 12px/1 ui-monospace, SFMono-Regular,',
+    '  Menlo, Consolas, monospace; letter-spacing: .10em; text-transform: uppercase;',
+    '  opacity: 0; transition: opacity .18s ease; }',
+    '#hud-mute.on { opacity: .92; }'
+  ].join('\n');
+  document.head.appendChild(st);
+  const chip = document.createElement('div');
+  chip.id = 'hud-mute';
+  chip.setAttribute('aria-live', 'polite');
+  chip.textContent = 'M · sound off';
+  const host = (typeof HUD_ROOT !== 'undefined' && HUD_ROOT) ? HUD_ROOT : document.body;
+  host.appendChild(chip);
+  SOUND.chip = chip;
+  return chip;
+}
+
+function setMuted(on) {
+  SOUND.muted = !!on;
+  const ctx = SOUND.ctx;
+  if (ctx && SOUND.master) {
+    const now = ctx.currentTime;
+    const g = SOUND.master.gain;
+    if (g.cancelScheduledValues) g.cancelScheduledValues(now);
+    if (g.setTargetAtTime) g.setTargetAtTime(SOUND.muted ? 0 : SOUND_RULES.master, now, 0.04);
+    else g.value = SOUND.muted ? 0 : SOUND_RULES.master;
+  }
+  const chip = soundChip();
+  if (chip) {
+    chip.textContent = SOUND.muted ? 'M · sound off' : 'M · sound on';
+    chip.className = SOUND.muted ? 'on' : '';
+  }
+  /* a little tick, so unmuting proves itself */
+  if (!SOUND.muted && SOUND.ctx) soundTone(660, 0, 0.12, 0.09, 'sine');
+  return SOUND.muted;
+}
+SOUND.setMuted = setMuted;
+SOUND.toggle = function () { return setMuted(!SOUND.muted); };
+SOUND.start = soundUnlock;
+
+/* --- the game's own events, on speakers ------------------------------- */
+if (typeof TRICK !== 'undefined' && TRICK && TRICK.onTrick) {
+  TRICK.onTrick((ev) => {
+    if (!ev) return;
+    if (ev.type === 'trick-landed') SOUND.chime(!!ev.big);
+    else if (ev.type === 'trick-scuffed') SOUND.thud();
+  });
+}
+if (typeof TRAFFIC !== 'undefined' && TRAFFIC && TRAFFIC.onClosePass) {
+  TRAFFIC.onClosePass(() => SOUND.whoosh());
+}
+
+/* --- the mix, every frame --------------------------------------------- */
+function stepSound() {
+  /* the finish jingle does not need a context to be *owed* */
+  if (!SOUND.finished && RACE.phase !== 'push' && RACE.distance >= FINISH_AT - 1) {
+    SOUND.finished = true;
+    SOUND.jingle();
+  }
+  if (!SOUND.ctx) return SOUND.levels;
+
+  const ctx = SOUND.ctx;
+  const now = ctx.currentTime;
+  const paused = (typeof HUD_STATE !== 'undefined' && HUD_STATE && HUD_STATE.paused);
+  const wetness = (typeof WET !== 'undefined' && WET.wetnessAt) ? WET.wetnessAt(RACE.distance) : 0;
+  const sp = clamp(RACE.speed / V_MAX, 0, 1.1);
+  const grounded = !RACE.airborne;
+  const chase = SOUND_RULES.fadeIn;
+
+  const wind = paused ? 0 : SOUND_RULES.windPeak * Math.pow(sp, 1.7);
+  const roll = paused ? 0 : SOUND_RULES.rollPeak * (grounded ? 1 : 0.35) * Math.pow(sp, 1.15);
+  const hiss = paused ? 0 : SOUND_RULES.hissPeak * wetness * sp;
+  const scrape = paused ? 0 : SOUND_RULES.scrapePeak * SLIDE.amt * (grounded ? 1 : 0);
+
+  SOUND.levels.wind = wind;
+  SOUND.levels.roll = roll;
+  SOUND.levels.hiss = hiss;
+  SOUND.levels.scrape = scrape;
+
+  const set = (param, value, tau) => {
+    if (!param) return;
+    if (param.setTargetAtTime) param.setTargetAtTime(value, now, tau);
+    else param.value = value;
+  };
+  set(SOUND.beds.wind.gain.gain, wind, chase);
+  set(SOUND.beds.wind.filter.frequency, SOUND_RULES.windFrom + (SOUND_RULES.windTo - SOUND_RULES.windFrom) * sp, 0.16);
+  set(SOUND.beds.roll.gain.gain, roll, chase);
+  set(SOUND.beds.roll.filter.frequency, SOUND_RULES.rollFrom + (SOUND_RULES.rollTo - SOUND_RULES.rollFrom) * sp, 0.16);
+  set(SOUND.beds.hiss.gain.gain, hiss, 0.18);
+  set(SOUND.beds.scrape.gain.gain, scrape, 0.07);
+  set(SOUND.beds.scrape.filter.frequency,
+    SOUND_RULES.scrapeFrom + (SOUND_RULES.scrapeTo - SOUND_RULES.scrapeFrom) * (0.35 + 0.65 * wetness), 0.10);
+
+  /* the wheels in the water, a few times a second */
+  if (!paused && grounded && wetness > 0.25 && RACE.speed > 4) {
+    if (now - SOUND.lastSplash > 0.14) SOUND.splash(0.35 + 0.5 * wetness * sp);
+  }
+
+  return SOUND.levels;
+}
+
+/* --- M, and the first click ------------------------------------------- */
+window.addEventListener('keydown', (e) => {
+  const key = e.code || e.key;
+  if (key === 'KeyM' || key === 'm' || key === 'M') {
+    if (e.repeat) return;
+    SOUND.toggle();
+    if (e.preventDefault) e.preventDefault();
+  }
+}, { passive: false });
+
+['pointerdown', 'keydown', 'touchstart'].forEach((type) => {
+  window.addEventListener(type, () => { soundUnlock(); }, { capture: true });
+});
+
+/* nothing should hum along behind a background tab */
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', () => {
+    if (!SOUND.ctx) return;
+    if (document.hidden) {
+      if (SOUND.ctx.suspend) SOUND.ctx.suspend();
+    } else if (SOUND.ctx.resume) {
+      SOUND.ctx.resume();
+    }
+  });
+}
+
+soundChip();               // hidden until something needs saying
+
+SOUND.step = stepSound;
+GAME.sound = SOUND;
+GAME.stepSound = stepSound;
+GAME.soundRules = SOUND_RULES;
+
+console.log(
+  '[sound] synthesised, no files · wind to ' + Math.round(SOUND_RULES.windPeak * 100) +
+  ' % and a lowpass from ' + SOUND_RULES.windFrom + '–' + SOUND_RULES.windTo + ' Hz · board roll · ' +
+  'wet hiss · slide scrape · splash / chime / thud / whoosh / finish jingle · starts on the first ' +
+  'click · M mutes'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
   /* Part 18: the pause button in the corner stops the world, not the frame */
   if (HUD_STATE.paused) {
+    stepSound();                   // Part 19: the beds duck to nothing
     stepHud(0);
     return;
   }
@@ -7160,7 +7999,9 @@ function update(dt) {
   stepSlide(dt);                 // Part 15: hold space and the back end lets go
   stepTricks(dt);                // Part 16: the pop, the flip, the catch
   stepScore(dt);                 // Part 17: bank the slide, keep the sheet
+  stepJuice(dt);                 // Part 19: water, dust and the wind at the edges
   stepHud(dt);                   // Part 18: the clock, the gap, the map
+  stepSound();                   // Part 19: the mix, off the same frame
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
