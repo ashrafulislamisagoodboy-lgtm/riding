@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 15</title>
+<title>Coastal Downhill — Part 16</title>
 <style>
   html, body {
     margin: 0;
@@ -3837,12 +3837,13 @@ const GRASS_ON = 3.82;          // past the white line the tarmac gives out
 const ROLL_RESIST = 0.22;       // bearings and air, always against her
 
 /* --- keys ------------------------------------------------------------- */
-const KEYS = { up: false, left: false, right: false, slide: false };
+const KEYS = { up: false, left: false, right: false, slide: false, jump: false };
 const KEYMAP = {
   ArrowUp: 'up', KeyW: 'up',
   ArrowLeft: 'left', KeyA: 'left',
   ArrowRight: 'right', KeyD: 'right',
-  Space: 'slide', ' ': 'slide'
+  Space: 'slide', ' ': 'slide',
+  KeyJ: 'jump'
 };
 function onKey(e, down) {
   const k = KEYMAP[e.code] || KEYMAP[e.key];
@@ -3869,7 +3870,7 @@ const SPEED_LABEL = (function buildSpeedLabel() {
   const big = document.createElement('span');
   big.textContent = '0 km/h';
   const sub = document.createElement('div');
-  sub.textContent = 'tuck ▲ · steer ◀ ▶ · hold space to slide';
+  sub.textContent = 'tuck ▲ · steer ◀ ▶ · space slides · J jumps';
   sub.style.cssText = 'margin-top:6px;font:600 11px/1 ui-monospace,monospace;letter-spacing:.08em;opacity:.62;text-transform:uppercase';
   wrap.appendChild(big);
   wrap.appendChild(sub);
@@ -4111,6 +4112,22 @@ function poseTargets(dt) {
   TP.boardY = yawSign * Math.max(0.42 * slide, SLIDE_RULES.yaw * manual);
   TP.boardX = -0.20 * air;
 
+  /* the trick in the air: knees up under her, one arm at the sky,
+     eyes on the deck she is about to catch */
+  const trk = TRICK.amt;
+  if (trk > 0.001) {
+    TP.thighL -= 0.34 * trk;
+    TP.thighR -= 0.34 * trk;
+    TP.shinL += 0.30 * trk;
+    TP.shinR += 0.30 * trk;
+    TP.armRZ += 1.35 * trk;
+    TP.armRX -= 0.30 * trk;
+    TP.armLZ -= 0.18 * trk;
+    TP.torsoY += 0.10 * trk;
+    TP.headX += 0.12 * trk;
+    TP.boardX += 0.06 * trk;
+  }
+
   /* hair + hoodie trailing behind the speed, swinging through the turns */
   const blow = -0.17 * sp - 0.12 * air;
   TP.hairX = blow + 0.070 * flutter * sp + 0.03 * Math.sin(t * 1.7);
@@ -4142,7 +4159,9 @@ function applyPose() {
   RIG.footL.rotation.x = -(REST.thighL + POSE.thighL + REST.shinL + POSE.shinL) + REST.footL;
   RIG.footR.rotation.x = -(REST.thighR + POSE.thighR + REST.shinR + POSE.shinR) + REST.footR;
 
-  RIG.boardPivot.rotation.set(POSE.boardX, POSE.boardY, POSE.boardZ);
+  const trickRoll = (TRICK.kind === 'kickflip') ? TRICK.ang : 0;
+  const trickYaw = (TRICK.kind === 'varial') ? TRICK.ang : 0;
+  RIG.boardPivot.rotation.set(POSE.boardX, POSE.boardY + trickYaw, POSE.boardZ + trickRoll);
 
   RIG.hair.rotation.set(POSE.hairX, 0, POSE.hairZ);
   if (RIG.hairBack) { RIG.hairBack.rotation.set(POSE.backX, 0, POSE.backZ); }
@@ -6090,6 +6109,347 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
+   5o. JUMPS AND AIR TRICKS — J to pop, ramps for real air (Part 16)
+   ------------------------------------------------------------------
+   J kicks the tail down: the harder she is going, the harder she pops, up
+   to 4.6 m/s of lift — around a second of air. The wedge ramps are a
+   different thing altogether: 6.5 m/s off the lip at speed, two metres up
+   and a second and a bit of hang time, which is where the big tricks live.
+
+   Once she is off the ground the trick decides itself from her hands:
+   nothing held and the board kickflips under her, spinning the long way
+   round its own axis; hold left or right and it varials instead, sweeping
+   flat beneath her feet (left and right spin opposite ways). The trick is
+   chosen at the pop and does not change mid-air.
+
+   All the way through she tucks her knees up under her and throws one arm
+   at the sky, watching the deck.
+
+   Touch down with the board most of the way round and it is a clean
+   landing: a trick-landed event, the points, the name on screen. Land it
+   short and the board catches up over a tenth of a second and it costs
+   her five per cent of her speed — that is as rough as it gets, because
+   landing should feel good.
+
+   Over a second and a bit of air (only the ramps get there) and the same
+   trick comes out as a Big kickflip or a Big varial. Clearing a row of
+   cones is its own thing: Over the cones.
+   ------------------------------------------------------------------ */
+const TRICK_RULES = {
+  jumpBase: 2.60,           // m/s of pop at a standstill...
+  jumpGain: 0.095,          // ...plus this much per m/s of speed
+  jumpMin: 2.80,
+  jumpMax: 4.60,            // a manual pop never gets her the big air
+  kickTime: 0.46,           // a kickflip takes this long
+  varialTime: 0.56,         // a varial a shade slower
+  cleanAt: 0.70,            // this much of the flip is a clean landing
+  settleTau: 0.025,         // the board catches up this fast
+  poseTau: 0.10,
+  bigAir: 1.05,             // seconds of air for a "Big ..." trick
+  scuffTax: 0.05,           // a sketched landing costs this much speed
+  conePoints: 90,
+  points: {
+    Kickflip: 120, Varial: 140, 'Big kickflip': 320, 'Big varial': 360
+  }
+};
+
+const TRICK = {
+  flying: false,
+  kind: null,               // 'kickflip' | 'varial'
+  dir: 1,
+  ang: 0,                   // radians the board has turned (signed)
+  t: 0,                     // seconds since the pop
+  dur: 0,
+  prog: 0,
+  airTime: 0,
+  amt: 0,                   // 0..1, how much of the trick pose is on
+  jumpHeld: false,
+  jumps: 0,
+  takeoffVy: 0,
+  takeoffSpeed: 0,
+  count: 0, clean: 0, scuffed: 0, big: 0, overCones: 0,
+  score: 0,
+  bestAir: 0,
+  last: null,
+  events: [],
+  _land: [],
+  _any: [],
+  onTrickLanded(fn) {
+    if (typeof fn === 'function') this._land.push(fn);
+    return fn;
+  },
+  offTrickLanded(fn) {
+    const i = this._land.indexOf(fn);
+    if (i >= 0) this._land.splice(i, 1);
+  },
+  onTrick(fn) {
+    if (typeof fn === 'function') this._any.push(fn);
+    return fn;
+  },
+  offTrick(fn) {
+    const i = this._any.indexOf(fn);
+    if (i >= 0) this._any.splice(i, 1);
+  }
+};
+
+/* --- everything she scores, in one place ------------------------------ */
+const SCORE = {
+  get slide() { return SLIDE.score; },
+  get trick() { return TRICK.score; },
+  get total() { return SLIDE.score + TRICK.score; },
+  events: [],
+  last: null
+};
+
+function jumpVy(speed) {
+  return clamp(TRICK_RULES.jumpBase + speed * TRICK_RULES.jumpGain,
+    TRICK_RULES.jumpMin, TRICK_RULES.jumpMax);
+}
+
+function beginFlight() {
+  const wantVarial = !!(KEYS.left || KEYS.right);
+  TRICK.kind = wantVarial ? 'varial' : 'kickflip';
+  TRICK.dir = wantVarial ? (KEYS.left ? 1 : -1) : 1;
+  TRICK.dur = wantVarial ? TRICK_RULES.varialTime : TRICK_RULES.kickTime;
+  TRICK.t = 0;
+  TRICK.prog = 0;
+  TRICK.ang = 0;
+  TRICK.airTime = 0;
+  TRICK.flying = true;
+  TRICK.takeoffVy = RACE.vy;
+  TRICK.takeoffSpeed = RACE.speed;
+  TRICK.jumps++;
+  setTrickToast('');
+}
+
+function finishFlight() {
+  const prog = clamp(TRICK.t / Math.max(0.05, TRICK.dur), 0, 1);
+  const air = TRICK.airTime;
+  const big = air > TRICK_RULES.bigAir;
+  const kind = TRICK.kind || 'kickflip';
+  const onRoad = Math.abs(RACE.lateral) <= GRASS_ON;
+  const clean = prog >= TRICK_RULES.cleanAt && onRoad;
+  const name = kind === 'varial'
+    ? (big ? 'Big varial' : 'Varial')
+    : (big ? 'Big kickflip' : 'Kickflip');
+
+  TRICK.flying = false;
+  TRICK.count++;
+  if (air > TRICK.bestAir) TRICK.bestAir = air;
+
+  if (clean) {
+    TRICK.clean++;
+    if (big) TRICK.big++;
+    const points = TRICK_RULES.points[name] || 100;
+    TRICK.score += points;
+    const ev = {
+      type: 'trick-landed',
+      name: name,
+      kind: kind,
+      big: big,
+      clean: true,
+      points: points,
+      airTime: air,
+      landing: prog,
+      speed: RACE.speed,
+      time: RACE.t,
+      distance: RACE.distance,
+      lateral: RACE.lateral
+    };
+    TRICK.last = ev;
+    TRICK.events.push(ev);
+    SCORE.events.push(ev);
+    SCORE.last = ev;
+    for (const fn of TRICK._land.slice()) fn(ev);
+    for (const fn of TRICK._any.slice()) fn(ev);
+    setTrickToast(name, points);
+  } else {
+    TRICK.scuffed++;
+    RACE.speed *= (1 - TRICK_RULES.scuffTax);
+    const ev = {
+      type: 'trick-scuffed',
+      name: name,
+      kind: kind,
+      big: big,
+      clean: false,
+      points: 0,
+      airTime: air,
+      landing: prog,
+      speed: RACE.speed,
+      time: RACE.t,
+      distance: RACE.distance,
+      lateral: RACE.lateral,
+      reason: !onRoad ? 'off the tarmac' : 'landed short'
+    };
+    TRICK.last = ev;
+    TRICK.events.push(ev);
+    SCORE.events.push(ev);
+    SCORE.last = ev;
+    for (const fn of TRICK._any.slice()) fn(ev);
+    setTrickToast('Sketchy ' + name.toLowerCase());
+  }
+}
+
+/* --- over the cones --------------------------------------------------- */
+function fireOverCones(src) {
+  TRICK.overCones++;
+  const points = TRICK_RULES.conePoints;
+  TRICK.score += points;
+  const ev = {
+    type: 'over-the-cones',
+    name: 'Over the cones',
+    obstacle: src.obstacle,
+    points: points,
+    airTime: TRICK.airTime,
+    height: src.height,
+    speed: RACE.speed,
+    time: RACE.t,
+    distance: RACE.distance,
+    lateral: RACE.lateral
+  };
+  TRICK.last = ev;
+  TRICK.events.push(ev);
+  SCORE.events.push(ev);
+  SCORE.last = ev;
+  for (const fn of TRICK._any.slice()) fn(ev);
+  setTrickToast('Over the cones', points);
+  return ev;
+}
+
+if (OBST && OBST.onJumpOver) {
+  OBST.onJumpOver((ev) => {
+    if (ev.kind === 'cone-row') fireOverCones(ev);
+  });
+}
+
+/* --- the name that floats up when she stomps it ----------------------- */
+const TRICK_TOAST = (function buildTrickToast() {
+  const el = document.createElement('div');
+  el.id = 'trick-toast';
+  el.style.cssText = [
+    'position:fixed', 'left:50%', 'top:27%', 'transform:translate(-50%,-50%) scale(.96)',
+    'z-index:23', 'padding:10px 22px 11px',
+    'background:rgba(9,20,38,.62)', 'border:1px solid rgba(180,214,255,.30)',
+    'border-radius:12px', 'backdrop-filter:blur(5px)',
+    'font:700 19px/1.1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+    'letter-spacing:.02em', 'color:#f2f8ff', 'white-space:nowrap',
+    'text-shadow:0 2px 12px rgba(2,10,22,.8)',
+    'opacity:0', 'pointer-events:none', 'user-select:none',
+    'transition:opacity .18s ease, transform .18s ease'
+  ].join(';');
+  const name = document.createElement('span');
+  name.id = 'trick-toast-name';
+  const pts = document.createElement('span');
+  pts.id = 'trick-toast-points';
+  pts.style.cssText = 'margin-left:11px;font:700 14px/1 ui-monospace,monospace;color:#a9e7c9;letter-spacing:.06em';
+  el.appendChild(name);
+  el.appendChild(pts);
+  document.body.appendChild(el);
+  return { el: el, name: name, points: pts };
+})();
+
+const TOAST = { until: -1, shown: false };
+function setTrickToast(text, points) {
+  if (!TRICK_TOAST) return;
+  if (!text) {
+    TOAST.shown = false;
+    TOAST.until = -1;
+    TRICK_TOAST.el.style.opacity = '0';
+    TRICK_TOAST.el.style.transform = 'translate(-50%,-50%) scale(.96)';
+    return;
+  }
+  TRICK_TOAST.name.textContent = text;
+  TRICK_TOAST.points.textContent = points ? '+' + points : '';
+  TRICK_TOAST.el.style.opacity = '1';
+  TRICK_TOAST.el.style.transform = 'translate(-50%,-50%) scale(1)';
+  TOAST.shown = true;
+  TOAST.until = RACE.t + 1.25;
+}
+
+/* --- one frame of air ------------------------------------------------- */
+function stepTricks(dt) {
+  const step = (dt > 0) ? dt : 0;
+
+  /* --- J: a pop off the tail ----------------------------------------- */
+  const held = !!KEYS.jump;
+  if (held && !TRICK.jumpHeld && !RACE.airborne && RACE.phase === 'ride') {
+    RACE.airborne = true;
+    RACE.vy = jumpVy(RACE.speed);
+  }
+  TRICK.jumpHeld = held;
+
+  /* --- in the air: pick the trick, run the spin ---------------------- */
+  if (RACE.airborne) {
+    if (!TRICK.flying) beginFlight();
+    TRICK.t += step;
+    TRICK.airTime += step;
+    TRICK.prog = clamp(TRICK.t / Math.max(0.05, TRICK.dur), 0, 1);
+    TRICK.ang = TRICK.dir * Math.PI * 2 * TRICK.prog;
+  } else {
+    if (TRICK.flying) finishFlight();
+    /* whatever is left of the spin catches up in a fraction of a second */
+    if (TRICK.kind) {
+      const goal = TRICK.dir * Math.PI * 2;
+      TRICK.ang = damp(TRICK.ang, goal, TRICK_RULES.settleTau, step);
+      if (Math.abs(goal - TRICK.ang) < 0.04) { TRICK.ang = 0; TRICK.kind = null; }
+    }
+  }
+
+  /* --- how much of the trick pose is on ------------------------------ */
+  TRICK.amt = damp(TRICK.amt, TRICK.flying ? 1 : 0, TRICK_RULES.poseTau, step);
+
+  /* --- the name on screen -------------------------------------------- */
+  if (TOAST.shown && RACE.t > TOAST.until) {
+    TOAST.shown = false;
+    TRICK_TOAST.el.style.opacity = '0';
+    TRICK_TOAST.el.style.transform = 'translate(-50%,-50%) scale(.96)';
+  }
+}
+
+/* --- back to the state the page boots in ------------------------------ */
+TRICK.reset = function (fresh) {
+  TRICK.flying = false;
+  TRICK.kind = null;
+  TRICK.dir = 1;
+  TRICK.ang = 0;
+  TRICK.t = 0;
+  TRICK.prog = 0;
+  TRICK.airTime = 0;
+  TRICK.amt = 0;
+  TRICK.jumpHeld = false;
+  TRICK.last = null;
+  setTrickToast('');
+  if (fresh) {
+    TRICK.jumps = 0;
+    TRICK.count = 0;
+    TRICK.clean = 0;
+    TRICK.scuffed = 0;
+    TRICK.big = 0;
+    TRICK.overCones = 0;
+    TRICK.score = 0;
+    TRICK.bestAir = 0;
+    TRICK.events.length = 0;
+    SCORE.events.length = 0;
+    SCORE.last = null;
+  }
+};
+
+GAME.trick = TRICK;
+GAME.stepTricks = stepTricks;
+GAME.trickRules = TRICK_RULES;
+GAME.jumpVy = jumpVy;
+GAME.score = SCORE;
+
+console.log(
+  '[tricks] J pops ' + TRICK_RULES.jumpMin.toFixed(1) + '–' + TRICK_RULES.jumpMax.toFixed(1) +
+  ' m/s with speed · kickflip ' + Math.round(TRICK_RULES.kickTime * 1000) + ' ms, varial ' +
+  Math.round(TRICK_RULES.varialTime * 1000) + ' ms, both 360° under her · clean inside ' +
+  Math.round(TRICK_RULES.cleanAt * 100) + ' % of the flip · over ' + TRICK_RULES.bigAir.toFixed(2) +
+  ' s of air is a Big one · a sketchy landing costs ' + Math.round(TRICK_RULES.scuffTax * 100) +
+  ' % of her speed · ' + TRICK_RULES.conePoints + ' points for clearing a cone row'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
@@ -6099,6 +6459,7 @@ function update(dt) {
   stepTraffic(dt);               // Part 13: the cars already on the hill
   stepObstacles(dt);             // Part 14: cones, barriers and the ramps
   stepSlide(dt);                 // Part 15: hold space and the back end lets go
+  stepTricks(dt);                // Part 16: the pop, the flip, the catch
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
