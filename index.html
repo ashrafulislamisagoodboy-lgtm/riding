@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 26</title>
+<title>Coastal Downhill — Part 27</title>
 <style>
   html, body {
     margin: 0;
@@ -3672,6 +3672,7 @@ const P = {
   skinShade: 0xe2b49b,
   hair: 0x6d4526,
   hairDark: 0x553420,
+  hairLight: 0x9a6b3f,
   hoodie: 0x2f6fd0,
   hoodieDark: 0x24549c,
   hoodieLight: 0x4a86e0,
@@ -3719,6 +3720,7 @@ const MAT = {
   skinShade: toon(P.skinShade),
   hair: toon(P.hair),
   hairDark: toon(P.hairDark),
+  hairLight: toon(P.hairLight),
   hoodie: toon(P.hoodie),
   hoodieDark: toon(P.hoodieDark),
   hoodieLight: toon(P.hoodieLight),
@@ -3770,15 +3772,34 @@ function roundedDeckShape(hw, hl, r) {
   return s;
 }
 
-/* =====================================================================
-   the longboard
-   ===================================================================== */
+/* ---------------------------------------------------------------------
+   her stance, in one place: a longboarder stands across the deck, so the
+   hips swing 55° off the road, the shoulders counter-rotate 35° back
+   towards it, and the head turns the rest of the way to look downhill.
+   Feet sit shoulder-width apart along the deck, both shoes pointing
+   across it; the knees carry 35° of flex.
+   ------------------------------------------------------------------ */
+const STANCE = {
+  hipYaw: 0.96,          // 55° — hips across the board
+  shoulderYaw: -0.61,    // 35° back again, so the chest sits 20° off the road
+  headYaw: -0.35,        // and the head faces straight down the hill
+  headPitch: 0.12,       // eyes on the road a few metres ahead
+  kneeFlex: 0.61,        // 35° of bend
+  hipY: 0.951,           // hip height above the road, on a 0.117 m deck
+  hipHalf: 0.075,
+  footYaw: 1.55,         // both shoes across the deck, toes to her front side
+  footSpread: 0.215      // each foot this far fore and aft of the middle
+};
+
 function buildBoard() {
   const board = new THREE.Group();
   board.name = 'board';
 
-  const DECK_L = 1.02, DECK_W = 0.27, DECK_R = 0.115, DECK_T = 0.020;
+  /* a 1.05 m longboard, 0.26 m across: bright orange deck, grip only where
+     her shoes land, so the orange top reads cleanly either side of them */
+  const DECK_L = 1.05, DECK_W = 0.26, DECK_R = 0.115, DECK_T = 0.020;
   const deckBottom = 0.086;
+  const FOOT_Z = 0.215;
 
   const shape = roundedDeckShape(DECK_W * 0.5, DECK_L * 0.5, DECK_R);
   const deckGeo = new THREE.ExtrudeGeometry(shape, {
@@ -3790,17 +3811,20 @@ function buildBoard() {
   const deck = pMesh(deckGeo, MAT.deck, 0, 0, 0);
   board.add(deck);
 
-  /* black grip sheet on top, slightly inset, so the orange edge shows */
-  const gripShape = roundedDeckShape(DECK_W * 0.5 - 0.046, DECK_L * 0.5 - 0.050, DECK_R - 0.03);
-  const gripGeo = new THREE.ExtrudeGeometry(gripShape, {
-    depth: 0.005, bevelEnabled: false, curveSegments: 5, steps: 1
-  });
-  gripGeo.rotateX(-Math.PI / 2);
-  gripGeo.translate(0, deckBottom + DECK_T + 0.006, 0);
-  board.add(pMesh(gripGeo, MAT.grip, 0, 0, 0));
+  /* black grip pads under each shoe only — the rest of the deck stays
+     orange, and the pads are hidden by the shoes anyway */
+  for (const z of [-FOOT_Z, FOOT_Z]) {
+    const padShape = roundedDeckShape(0.088, 0.075, 0.045);
+    const padGeo = new THREE.ExtrudeGeometry(padShape, {
+      depth: 0.004, bevelEnabled: false, curveSegments: 4, steps: 1
+    });
+    padGeo.rotateX(-Math.PI / 2);
+    padGeo.translate(0, deckBottom + DECK_T + 0.004, z);
+    board.add(pMesh(padGeo, MAT.grip, 0, 0, 0));
+  }
 
   /* trucks: baseplate + hanger + axle, silver */
-  const axleGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.245, 8);
+  const axleGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.235, 8);
   axleGeo.rotateZ(Math.PI / 2);
   for (const z of [-0.335, 0.335]) {
     board.add(pMesh(new THREE.BoxGeometry(0.085, 0.012, 0.085), MAT.truckDark, 0, deckBottom - 0.008, z));
@@ -3816,7 +3840,7 @@ function buildBoard() {
   const hubGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.05, 8);
   hubGeo.rotateZ(Math.PI / 2);
   for (const z of [-0.335, 0.335]) {
-    for (const x of [-0.126, 0.126]) {
+    for (const x of [-0.122, 0.122]) {
       board.add(pMesh(wheelGeo, MAT.wheel, x, 0.055, z));
       board.add(pMesh(hubGeo, MAT.truck, x, 0.055, z));
     }
@@ -3824,6 +3848,9 @@ function buildBoard() {
   board.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   /* remember where a shoe should land */
   board.userData.deckTop = deckBottom + DECK_T + 0.011;
+  board.userData.length = DECK_L;
+  board.userData.width = DECK_W;
+  board.userData.footZ = FOOT_Z;
   return board;
 }
 
@@ -3834,233 +3861,305 @@ function buildRider() {
   const root = new THREE.Group();
   const parts = {};
 
-  /* ---------------- legs ---------------- */
+  /* ---------------- legs: long, knees bent 35°, feet across the deck --- */
   function buildLeg(side) {
-    const hipX = side * 0.105;
+    const THIGH = 0.405, SHIN = 0.405;
+    const legPitch = -side * 0.04;           // a breath of fore/aft lean, no more
     const leg = new THREE.Group();
     leg.name = side < 0 ? 'leftLeg' : 'rightLeg';
-    leg.position.set(hipX, 0.95, 0);
+    leg.position.set(side * STANCE.hipHalf, STANCE.hipY, side * STANCE.footSpread * 0.82);
+    leg.rotation.order = 'YXZ';
+    leg.rotation.y = -side * 0.42;           // knees splayed out over the deck
+    leg.rotation.x = legPitch;
 
-    /* thigh: knee pushed forward, shin comes back to vertical */
-    const thigh = capsuleMesh(0.076, 0.34, MAT.skin);
-    thigh.position.set(0, -0.17, 0);
+    /* hip joint: the knee is pushed forward, the shin comes back under her */
     const thighPivot = new THREE.Group();
-    thighPivot.rotation.x = -0.18;
-    thighPivot.add(thigh);
+    thighPivot.rotation.x = -STANCE.kneeFlex * 0.5;
     leg.add(thighPivot);
+    const thigh = capsuleMesh(0.079, THIGH + 0.05, MAT.skin, 10);
+    thigh.position.set(0, -THIGH * 0.5, 0);
+    thigh.scale.z = 0.96;
+    thighPivot.add(thigh);
 
+    /* knee joint */
     const shin = new THREE.Group();
-    shin.position.set(0, -0.335, 0.053);
-    shin.rotation.x = 0.34;
-
-    const calf = capsuleMesh(0.06, 0.40, MAT.skin);
-    calf.position.set(0, -0.20, 0);
+    shin.position.set(0, -THIGH, 0);
+    shin.rotation.x = STANCE.kneeFlex;
+    thighPivot.add(shin);
+    const calf = capsuleMesh(0.062, SHIN + 0.03, MAT.skin, 10);
+    calf.position.set(0, -SHIN * 0.5, 0);
     shin.add(calf);
 
-    /* white sock */
-    const sock = capsuleMesh(0.063, 0.15, MAT.sock);
-    sock.position.set(0, -0.36, 0);
+    /* white sock, rolled at the ankle */
+    const sock = capsuleMesh(0.066, 0.20, MAT.sock, 10);
+    sock.position.set(0, -SHIN + 0.075, 0);
     shin.add(sock);
-    shin.add(pMesh(new THREE.CylinderGeometry(0.066, 0.063, 0.03, 10), MAT.sock, 0, -0.295, 0));
+    shin.add(pMesh(new THREE.CylinderGeometry(0.069, 0.066, 0.035, 10), MAT.sock, 0, -SHIN + 0.145, 0));
 
-    /* black shoe, turned across the deck like a real skate stance */
+    /* ankle: the shoe is turned across the deck, toes to her front side */
     const foot = new THREE.Group();
-    foot.position.set(0, -0.44, 0.012);
-    foot.rotation.x = -(thighPivot.rotation.x + shin.rotation.x) + 0.04;
-    foot.rotation.y = side < 0 ? 1.28 : 0.98;
-    const shoe = boxMesh(0.115, 0.082, 0.255, MAT.shoe);
-    shoe.position.set(0, 0.045, 0.012);
+    foot.position.set(0, -SHIN, 0.006);
+    foot.rotation.order = 'YXZ';
+    foot.rotation.y = STANCE.footYaw - leg.rotation.y;    // both shoes point across the deck
+    /* sole flat on the grip: this is the value the pose blender keeps */
+    foot.rotation.x = -(thighPivot.rotation.x + shin.rotation.x) - legPitch;
+    foot.userData.rest = -legPitch;
+
+    const shoe = boxMesh(0.112, 0.078, 0.265, MAT.shoe);
+    shoe.position.set(0, 0.052, 0.020);
     foot.add(shoe);
-    const sole = boxMesh(0.122, 0.022, 0.262, MAT.shoeSole);
-    sole.position.set(0, 0.010, 0.012);
+    const sole = boxMesh(0.120, 0.024, 0.272, MAT.shoeSole);
+    sole.position.set(0, 0.013, 0.020);
     foot.add(sole);
-    const toe = sphereMesh(0.058, MAT.shoe, 10, 8);
-    toe.scale.set(1, 0.7, 0.8);
-    toe.position.set(0, 0.045, 0.14);
+    const toe = sphereMesh(0.056, MAT.shoe, 12, 8);
+    toe.scale.set(1, 0.66, 0.78);
+    toe.position.set(0, 0.050, 0.152);
     foot.add(toe);
+    const heel = sphereMesh(0.052, MAT.shoe, 12, 8);
+    heel.scale.set(1, 0.9, 0.7);
+    heel.position.set(0, 0.055, -0.105);
+    foot.add(heel);
     shin.add(foot);
 
-    leg.add(shin);
     leg.userData.shin = shin;
     leg.userData.foot = foot;
     leg.userData.thigh = thighPivot;
     leg.userData.sole = sole;
+    leg.userData.footRest = -legPitch;
     return leg;
   }
   parts.leftLeg = buildLeg(-1);
   parts.rightLeg = buildLeg(1);
   root.add(parts.leftLeg, parts.rightLeg);
 
-  /* ---------------- shorts ---------------- */
-  const shorts = boxMesh(0.355, 0.24, 0.30, MAT.shorts);
-  shorts.position.set(0, 0.92, 0);
-  root.add(shorts);
-  const shortsTrim = boxMesh(0.365, 0.03, 0.31, MAT.hoodieDark);
-  shortsTrim.position.set(0, 1.03, 0);
-  root.add(shortsTrim);
-
-  /* ---------------- torso ---------------- */
+  /* ---------------- pelvis: turned 55° across the board ---------------- */
   const torso = new THREE.Group();
   torso.name = 'torso';
-  torso.position.set(0, 0.96, 0);
-  torso.rotation.x = 0.10;                  // slight forward crouch
+  torso.position.set(0, STANCE.hipY, 0);
+  torso.rotation.y = STANCE.hipYaw;
   root.add(torso);
   parts.torso = torso;
 
-  /* oversized hoodie: soft tapered drum */
-  const body = pMesh(new THREE.CylinderGeometry(0.215, 0.245, 0.44, 12, 1), MAT.hoodie, 0, 0.22, 0);
-  body.scale.z = 0.86;
-  torso.add(body);
-  const hemRing = pMesh(new THREE.CylinderGeometry(0.247, 0.247, 0.045, 12), MAT.hoodieDark, 0, 0.008, 0);
-  hemRing.scale.z = 0.86;
+  /* black shorts, just showing under the hem of the hoodie */
+  const shorts = boxMesh(0.345, 0.26, 0.30, MAT.shorts);
+  shorts.position.set(0, -0.075, 0);
+  torso.add(shorts);
+  const shortsLeg = boxMesh(0.35, 0.12, 0.15, MAT.shorts);
+  shortsLeg.position.set(0, -0.165, 0.075);
+  shortsLeg.rotation.y = 0.08;
+  torso.add(shortsLeg);
+
+  /* ---------------- hoodie: the hem sits at her hips ------------------- */
+  const hem = pMesh(new THREE.CylinderGeometry(0.238, 0.262, 0.13, 14, 1), MAT.hoodie, 0, 0.045, 0);
+  hem.scale.z = 0.90;
+  torso.add(hem);
+  parts.hem = hem;
+  const hemRing = pMesh(new THREE.CylinderGeometry(0.266, 0.266, 0.028, 14), MAT.hoodieDark, 0, -0.014, 0);
+  hemRing.scale.z = 0.90;
   torso.add(hemRing);
-  /* chest panel catching the light */
-  const chest = pMesh(new THREE.CylinderGeometry(0.19, 0.215, 0.20, 12, 1, true), MAT.hoodieLight, 0, 0.30, 0);
-  chest.scale.z = 0.87;
+  parts.hemRing = hemRing;
+
+  /* ---------------- chest: shoulders counter-rotated 35° --------------- */
+  const chest = new THREE.Group();
+  chest.name = 'chest';
+  chest.position.set(0, 0.10, 0);
+  chest.rotation.y = STANCE.shoulderYaw;
   torso.add(chest);
+  parts.chest = chest;
+
+  /* the oversized body of the hoodie */
+  const body = pMesh(new THREE.CylinderGeometry(0.232, 0.252, 0.30, 14, 1), MAT.hoodie, 0, 0.145, 0);
+  body.scale.z = 0.90;
+  chest.add(body);
+  const chestPanel = pMesh(new THREE.CylinderGeometry(0.206, 0.232, 0.16, 14, 1, true), MAT.hoodieLight, 0, 0.205, 0);
+  chestPanel.scale.z = 0.905;
+  chest.add(chestPanel);
+  /* the hoodie's baggy shoulder line */
+  const yoke = sphereMesh(0.245, MAT.hoodie, 14, 10);
+  yoke.scale.set(1.0, 0.52, 0.92);
+  yoke.position.set(0, 0.285, 0);
+  chest.add(yoke);
 
   /* hood bunched behind the neck */
-  const hood = sphereMesh(0.175, MAT.hoodieDark, 14, 10);
-  hood.scale.set(1, 0.72, 0.92);
-  hood.position.set(0, 0.42, -0.13);
-  torso.add(hood);
+  const hood = sphereMesh(0.165, MAT.hoodieDark, 14, 10);
+  hood.scale.set(1, 0.74, 0.94);
+  hood.position.set(0, 0.335, -0.125);
+  chest.add(hood);
   parts.hood = hood;
-  const hoodLip = sphereMesh(0.115, MAT.hoodie, 12, 8);
+  const hoodLip = sphereMesh(0.108, MAT.hoodie, 12, 8);
   hoodLip.scale.set(1.25, 0.5, 0.8);
-  hoodLip.position.set(0, 0.44, -0.05);
-  torso.add(hoodLip);
+  hoodLip.position.set(0, 0.35, -0.045);
+  chest.add(hoodLip);
   parts.hoodLip = hoodLip;
 
-  /* collar */
-  const collar = pMesh(new THREE.CylinderGeometry(0.105, 0.135, 0.09, 12, 1, true), MAT.hoodieDark, 0, 0.45, 0.005);
-  torso.add(collar);
+  /* collar and neck */
+  chest.add(pMesh(new THREE.CylinderGeometry(0.098, 0.128, 0.085, 12, 1, true), MAT.hoodieDark, 0, 0.355, 0.004));
+  chest.add(pMesh(new THREE.CylinderGeometry(0.048, 0.054, 0.11, 10), MAT.skinShade, 0, 0.375, 0));
 
-  /* neck */
-  torso.add(pMesh(new THREE.CylinderGeometry(0.052, 0.058, 0.10, 10), MAT.skinShade, 0, 0.47, 0));
-
-  /* ---------------- head ---------------- */
+  /* ---------------- head: turned back to face downhill ----------------- */
   const head = new THREE.Group();
   head.name = 'head';
-  head.position.set(0, 0.545, 0.005);
-  torso.add(head);
+  head.position.set(0, 0.355, 0.004);
+  chest.add(head);
   parts.head = head;
 
-  const skull = sphereMesh(0.185, MAT.skin, 16, 12);
-  skull.scale.set(1, 1.03, 0.98);
+  const skull = sphereMesh(0.158, MAT.skin, 18, 14);
+  skull.scale.set(1, 1.04, 0.98);
+  skull.position.set(0, 0.092, 0);
   head.add(skull);
-  const jaw = sphereMesh(0.135, MAT.skin, 12, 10);
-  jaw.scale.set(0.94, 0.86, 0.95);
-  jaw.position.set(0, -0.085, 0.028);
+  const jaw = sphereMesh(0.117, MAT.skin, 14, 10);
+  jaw.scale.set(0.94, 0.90, 0.95);
+  jaw.position.set(0, 0.006, 0.024);
   head.add(jaw);
 
-  /* face — only really seen if the camera swings around, but it is there */
+  /* face — only really seen if the camera swings around, but she has one */
   for (const sx of [-1, 1]) {
-    const eye = sphereMesh(0.040, MAT.eye, 12, 10);
-    eye.scale.set(0.86, 1.18, 0.55);
-    eye.position.set(sx * 0.070, -0.022, 0.170);
+    const eye = sphereMesh(0.034, MAT.eye, 12, 10);
+    eye.scale.set(0.88, 1.16, 0.55);
+    eye.position.set(sx * 0.061, 0.055, 0.142);
     head.add(eye);
-    const shine = sphereMesh(0.014, MAT.sock, 8, 6);
-    shine.position.set(sx * 0.078, 0.006, 0.190);
+    const shine = sphereMesh(0.008, MAT.sock, 8, 6);
+    shine.position.set(sx * 0.067, 0.072, 0.158);
     head.add(shine);
   }
-  const mouth = sphereMesh(0.016, MAT.mouth, 8, 6);
-  mouth.scale.set(1.7, 0.62, 0.42);
-  mouth.position.set(0, -0.100, 0.172);
+  const mouth = sphereMesh(0.014, MAT.mouth, 8, 6);
+  mouth.scale.set(1.6, 0.6, 0.42);
+  mouth.position.set(0, -0.028, 0.146);
   head.add(mouth);
 
-  /* ---------------- hair: brown bob with back volume ---------------- */
+  /* ---------------- hair: a bob built from layered strands ------------- */
   const hair = new THREE.Group();
   hair.name = 'hair';
   head.add(hair);
   parts.hair = hair;
 
-  /* cap over the skull, open at the face */
+  /* the skull under the strands — deliberately low-poly under the layers */
   const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.198, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.46),
+    new THREE.SphereGeometry(0.166, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
     MAT.hair
   );
-  cap.position.set(0, 0.012, -0.016);
-  cap.scale.set(1.02, 1.05, 1.03);
+  cap.position.set(0, 0.095, -0.012);
+  cap.scale.set(1.02, 1.03, 1.04);
   hair.add(cap);
 
-  /* fringe swept across the forehead */
-  const fringe = new THREE.Mesh(
-    new THREE.SphereGeometry(0.196, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.26),
-    MAT.hairDark
-  );
-  fringe.position.set(0, 0.050, 0.008);
-  fringe.rotation.x = 0.13;
-  hair.add(fringe);
+  /* one tapered strand hanging on the skull: where it grows, how long,
+     how thick, and which of the three browns it is */
+  function strand(yaw, tilt, len, rad, mat, flare) {
+    const g = new THREE.Group();
+    const R = 0.168;
+    g.position.set(Math.sin(yaw) * Math.cos(tilt) * R,
+                   Math.sin(tilt) * R + 0.095,
+                   Math.cos(yaw) * Math.cos(tilt) * R - 0.012);
+    g.rotation.order = 'YXZ';
+    g.rotation.y = yaw;
+    g.rotation.x = tilt * 0.5 + (flare || 0);
+    const bodyG = capsuleMesh(rad, len, mat, 7);
+    bodyG.position.set(0, -len * 0.42, 0);
+    g.add(bodyG);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.95, rad * 2.4, 7), mat);
+    tip.rotation.x = Math.PI;
+    tip.position.set(0, -len * 0.92, 0);
+    g.add(tip);
+    return g;
+  }
 
-  /* back volume: the bob's mass behind and below the skull */
-  const back = sphereMesh(0.196, MAT.hair, 16, 12);
-  back.scale.set(1.0, 0.95, 0.85);
-  back.position.set(0, -0.045, -0.075);
+  /* the curtain of the bob: nine strands round the back and sides */
+  const BACK = [
+    [-2.62, 0.20, 0.20, 0.050, MAT.hairDark],
+    [-2.10, 0.10, 0.25, 0.056, MAT.hair],
+    [-1.56, 0.04, 0.27, 0.058, MAT.hairLight],
+    [-1.05, 0.06, 0.26, 0.056, MAT.hair],
+    [-0.52, 0.12, 0.22, 0.050, MAT.hairDark],
+    [0.52, 0.12, 0.22, 0.050, MAT.hairDark],
+    [1.05, 0.06, 0.26, 0.056, MAT.hair],
+    [1.56, 0.04, 0.27, 0.058, MAT.hairLight],
+    [2.10, 0.10, 0.25, 0.056, MAT.hair],
+    [2.62, 0.20, 0.20, 0.050, MAT.hairDark]
+  ];
+  parts.hairStrands = [];
+  for (const [yaw, tilt, len, rad, mat] of BACK) {
+    const st = strand(yaw, tilt, len, rad, mat, 0.16);
+    hair.add(st);
+    parts.hairStrands.push(st);
+  }
+
+  /* the fringe: five short strands swept across her brow */
+  const FRINGE = [[-0.62, 0.62, 0.15, 0.048, MAT.hair], [-0.28, 0.72, 0.17, 0.050, MAT.hairLight],
+                  [0.02, 0.76, 0.16, 0.046, MAT.hair], [0.32, 0.70, 0.15, 0.048, MAT.hairDark],
+                  [0.66, 0.60, 0.14, 0.044, MAT.hair]];
+  for (const [yaw, tilt, len, rad, mat] of FRINGE) {
+    hair.add(strand(yaw, tilt, len, rad, mat, -0.85));
+  }
+
+  /* three lighter strands laid over the crown — the highlights */
+  for (const [yaw, tilt, len, rad] of [[-0.55, 1.05, 0.17, 0.040], [0.10, 1.15, 0.19, 0.036], [0.62, 1.00, 0.16, 0.038]]) {
+    hair.add(strand(yaw, tilt, len, rad, MAT.hairLight, -0.5));
+  }
+
+  /* the mass at the back of the bob, and the nape underneath it */
+  const back = sphereMesh(0.163, MAT.hair, 14, 10);
+  back.scale.set(1.0, 0.90, 0.84);
+  back.position.set(0, -0.014, -0.062);
   hair.add(back);
   parts.hairBack = back;
-  const nape = sphereMesh(0.15, MAT.hairDark, 12, 10);
-  nape.scale.set(1.02, 0.68, 0.72);
-  nape.position.set(0, -0.15, -0.055);
+  const nape = sphereMesh(0.135, MAT.hairDark, 12, 8);
+  nape.scale.set(1.02, 0.66, 0.74);
+  nape.position.set(0, -0.105, -0.050);
   hair.add(nape);
   parts.hairNape = nape;
 
-  /* two side locks framing the cheeks */
+  /* two long locks framing the cheeks */
   parts.hairLocks = [];
   for (const sx of [-1, 1]) {
-    const lock = capsuleMesh(0.052, 0.26, MAT.hair, 8);
-    lock.position.set(sx * 0.163, -0.075, 0.012);
-    lock.rotation.z = sx * 0.10;
+    const lock = capsuleMesh(0.050, 0.27, MAT.hair, 8);
+    lock.position.set(sx * 0.150, -0.055, 0.010);
+    lock.rotation.z = sx * 0.09;
     hair.add(lock);
     parts.hairLocks.push(lock);
-    const tip = sphereMesh(0.05, MAT.hair, 8, 6);
-    tip.scale.set(1, 0.8, 1);
-    tip.position.set(sx * 0.176, -0.195, 0.035);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.10, 7), MAT.hairLight);
+    tip.rotation.x = Math.PI;
+    tip.position.set(sx * 0.156, -0.196, 0.024);
     hair.add(tip);
   }
-  /* a couple of tufts on top for the anime silhouette */
-  for (const [tx, tz, tr, tilt] of [[-0.07, -0.02, 0.075, -0.35], [0.06, -0.05, 0.066, 0.4]]) {
-    const tuft = capsuleMesh(tr * 0.8, tr * 2.4, MAT.hairDark, 8);
-    tuft.position.set(tx, 0.16, tz);
-    tuft.rotation.z = tilt;
-    tuft.rotation.x = -0.2;
-    hair.add(tuft);
-  }
 
-  /* ---------------- arms ---------------- */
+  /* ---------------- arms: out to both sides, elbows softly bent -------- */
   function buildArm(side) {
     const arm = new THREE.Group();
     arm.name = side < 0 ? 'leftArm' : 'rightArm';
-    arm.position.set(side * 0.245, 0.38, 0);
-    arm.rotation.z = side * -0.30;         // out from the body
-    arm.rotation.x = -0.14;                // a touch behind
-    arm.rotation.y = side * 0.12;
+    arm.position.set(side * 0.238, 0.262, 0);
+    arm.rotation.order = 'YXZ';
+    arm.rotation.z = side * 0.55;          // out from the body
+    arm.rotation.x = -0.10;                // just behind the shoulder line
+    arm.rotation.y = side * 0.10;
 
-    const sleeve = capsuleMesh(0.083, 0.30, MAT.hoodie);
-    sleeve.position.set(0, -0.15, 0);
+    /* baggy hoodie sleeve */
+    const sleeve = capsuleMesh(0.098, 0.30, MAT.hoodie, 12);
+    sleeve.position.set(0, -0.145, 0);
     arm.add(sleeve);
-    const cuff = pMesh(new THREE.CylinderGeometry(0.078, 0.072, 0.05, 10), MAT.hoodieDark, 0, -0.285, 0);
+    const cuff = pMesh(new THREE.CylinderGeometry(0.088, 0.078, 0.055, 10), MAT.hoodieDark, 0, -0.282, 0);
     arm.add(cuff);
 
     const forearm = new THREE.Group();
     forearm.position.set(0, -0.30, 0);
-    forearm.rotation.x = 0.30;
-    const lower = capsuleMesh(0.07, 0.26, MAT.hoodie);
-    lower.position.set(0, -0.12, 0);
+    forearm.rotation.x = 0.22;             // elbow, slightly bent
+    const lower = capsuleMesh(0.082, 0.25, MAT.hoodie, 12);
+    lower.position.set(0, -0.115, 0);
     forearm.add(lower);
-    const wrist = pMesh(new THREE.CylinderGeometry(0.058, 0.055, 0.045, 10), MAT.hoodieDark, 0, -0.245, 0);
+    const wrist = pMesh(new THREE.CylinderGeometry(0.062, 0.058, 0.04, 10), MAT.hoodieDark, 0, -0.235, 0);
     forearm.add(wrist);
-    const hand = sphereMesh(0.058, MAT.skin, 10, 8);
-    hand.scale.set(0.9, 1.1, 0.75);
-    hand.position.set(0, -0.30, 0.005);
+    const hand = sphereMesh(0.056, MAT.skin, 10, 8);
+    hand.scale.set(0.9, 1.05, 0.72);
+    hand.position.set(0, -0.285, 0.004);
     forearm.add(hand);
     arm.add(forearm);
 
     arm.userData.forearm = forearm;
+    arm.userData.hand = hand;
     return arm;
   }
   parts.leftArm = buildArm(-1);
   parts.rightArm = buildArm(1);
-  torso.add(parts.leftArm, parts.rightArm);
+  chest.add(parts.leftArm, parts.rightArm);
 
   root.traverse((o) => {
     if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; }
@@ -4087,20 +4186,13 @@ PLAYER.parts = {};
   PLAYER.parts = Object.assign({ board }, rider.parts);
   PLAYER.parts.root = rider.root;
 
-  /* riding stance: knees soft, weight forward, arms out for balance */
-  rider.parts.torso.rotation.x = 0.11;
-  rider.parts.torso.rotation.y = -0.10;
-  rider.parts.head.rotation.y = 0.10;
-
-  /* legs square to the deck so both soles sit level on the grip */
-  rider.parts.leftLeg.rotation.x = 0;
-  rider.parts.leftLeg.rotation.z = 0;
-  rider.parts.rightLeg.rotation.x = 0;
-
-  rider.parts.leftArm.rotation.x = -0.30;
-  rider.parts.leftArm.rotation.z = -0.42;
-  rider.parts.rightArm.rotation.x = 0.12;
-  rider.parts.rightArm.rotation.z = 0.38;
+  /* the riding stance is built into the rig (see STANCE): hips 55°
+     across the deck, shoulders 35° back, knees at 35°, arms out. Only
+     the head still needs aiming, because it is the one joint that has
+     to look somewhere in particular. */
+  PLAYER.stance = STANCE;
+  rider.parts.head.rotation.set(STANCE.headPitch, STANCE.headYaw, 0);
+  rider.parts.torso.rotation.x = 0.10;      // weight a touch forward
 
   /* drop her until the soles of her shoes meet the grip tape */
   playerGroup.updateMatrixWorld(true);
@@ -4110,6 +4202,9 @@ PLAYER.parts = {};
   scene.add(playerGroup);
   playerGroup.updateMatrixWorld(true);
   PLAYER.height = new THREE.Box3().setFromObject(playerGroup).max.y - playerGroup.position.y;
+  PLAYER.deckTop = board.userData.deckTop;
+  PLAYER.boardLength = board.userData.length;
+  PLAYER.boardWidth = board.userData.width;
 })();
 
 /* position on the spline, tangent-aligned */
@@ -4301,6 +4396,10 @@ const RIG = {
   root: PLAYER.parts.root,
   board: PLAYER.parts.board,
   torso: PLAYER.parts.torso,
+  chest: PLAYER.parts.chest,
+  hem: PLAYER.parts.hem,
+  hemRing: PLAYER.parts.hemRing,
+  hairStrands: PLAYER.parts.hairStrands || [],
   head: PLAYER.parts.head,
   hair: PLAYER.parts.hair,
   hood: PLAYER.parts.hood || null,
@@ -4346,8 +4445,10 @@ const REST = {
   thighR: RIG.thighR.rotation.x,
   shinL: RIG.shinL.rotation.x,
   shinR: RIG.shinR.rotation.x,
-  footL: RIG.footL.rotation.x,
-  footR: RIG.footR.rotation.x,
+  /* the ankle offset that keeps the soles level with the deck; the pose
+     blender adds the knee bend on top of it (see applyPose) */
+  footL: PLAYER.parts.leftLeg.userData.footRest,
+  footR: PLAYER.parts.rightLeg.userData.footRest,
   rootY: RIG.root.position.y,
   deckTop: PLAYER.parts.board.userData.deckTop
 };
@@ -4442,7 +4543,10 @@ const RACE = {
   slideAmt: 0, slideTime: 0, slideDistance: 0,
   push: 0, out: 0, sweep: 0,
   ollie: 0,
-  steer: 0
+  steer: 0,
+  /* G7: she is always making small corrections, so the carve sway runs
+     on its own clock, faster the quicker she goes */
+  swayPhase: 0, sway: 0
 };
 
 /* --- pose: current values, targets, and how fast each joint chases ---- */
@@ -4453,7 +4557,8 @@ const POSE = {
   armRX: 0, armRY: 0, armRZ: 0, foreR: 0,
   thighL: 0, thighR: 0, shinL: 0, shinR: 0, legLZ: 0, legRZ: 0,
   boardX: 0, boardY: 0, boardZ: 0,
-  hairX: 0, hairZ: 0, backX: 0, backZ: 0, hoodX: 0, hoodZ: 0
+  hairX: 0, hairZ: 0, backX: 0, backZ: 0, hoodX: 0, hoodZ: 0,
+  hemX: 0, hemZ: 0
 };
 const TP = {};
 for (const k in POSE) TP[k] = 0;
@@ -4467,7 +4572,8 @@ const TAU = {
   legLZ: 0.22, legRZ: 0.18,
   boardX: 0.13, boardY: 0.13, boardZ: 0.10,
   hairX: 0.11, hairZ: 0.10, backX: 0.10, backZ: 0.09,
-  hoodX: 0.11, hoodZ: 0.10
+  hoodX: 0.11, hoodZ: 0.10,
+  hemX: 0.16, hemZ: 0.15
 };
 
 /* --- the ride step ---------------------------------------------------- */
@@ -4561,6 +4667,15 @@ function stepRide(dt) {
   }
   RACE.air = damp(RACE.air, RACE.airborne ? 1 : 0, RACE.airborne ? 0.09 : 0.15, dt);
 
+  /* --- the carve sway: a slow rhythm that never stops ---------------- */
+  /* Even on a dead straight she is riding an edge. The rhythm is read
+     off the ground she has covered — a cycle every ~28 m, quickening a
+     little with her own breathing — so the body rocks, the arms balance,
+     the hair and the hoodie swing and the deck tips edge to edge. Being
+     a pure function of distance and time, it is deterministic too. */
+  RACE.swayPhase = RACE.distance * 0.22 + RACE.t * 0.55;
+  RACE.sway = Math.sin(RACE.swayPhase);
+
   /* --- crouch when she gathers speed --------------------------------- */
   const a = (RACE.speed - RACE.prevSpeed) / Math.max(dt, 1e-4);
   RACE.crouch = damp(RACE.crouch, clamp(a / 5.5, 0, 1), 0.30, dt);
@@ -4626,8 +4741,8 @@ function poseTargets(dt) {
   const tuck = RACE.tuck;
   const buzz = RACE.buzz;
   const buzzA = Math.sin(t * 47.0) * 0.6 + Math.sin(t * 70.0 + 1.1) * 0.4;
-  const ride = Math.min(1, 0.18 + 0.40 * RACE.crouch + 0.30 * sp + 0.40 * tuck) * glide
-    + 0.55 * slide * glide + 0.28 * manual * glide;
+  const ride = Math.min(1, 0.26 + 0.38 * RACE.crouch + 0.30 * sp + 0.40 * tuck) * glide
+    + 0.78 * slide * glide + 0.34 * manual * glide;
   const crouchL = ride + 0.60 * out;              // the standing knee sinks
   const crouchR = ride + 0.10 * out;              // the pushing leg reaches down
   const crouch = ride + 0.60 * out;
@@ -4656,7 +4771,7 @@ function poseTargets(dt) {
 
   /* arms: wide for balance, one up and one down through a carve,
      both to the sky at the finish */
-  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck + 0.42 * manual;
+  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck + 0.62 * manual;
   TP.armLZ = -spread + lean * 0.32 - 2.15 * up + 0.05 * flutter * sp + 0.05 * buzzA * buzz;
   TP.armRZ = spread + lean * 0.32 + 2.15 * up - 0.05 * flutter * sp - 0.05 * buzzA * buzz;
   TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out - 0.30 * tuck - 0.16 * manual;
@@ -4668,7 +4783,7 @@ function poseTargets(dt) {
 
   /* board: tips up on its edge through the turn, fishtails on a slide,
      nose up over an ollie */
-  TP.boardZ = clamp(lean * 0.72, -0.45, 0.45);
+  TP.boardZ = clamp(lean * 0.84, -0.50, 0.50);
   TP.boardY = yawSign * Math.max(0.42 * slide, SLIDE_RULES.yaw * manual);
   TP.boardX = -0.20 * air;
 
@@ -4680,13 +4795,38 @@ function poseTargets(dt) {
     TP.thighR -= 0.34 * trk;
     TP.shinL += 0.30 * trk;
     TP.shinR += 0.30 * trk;
-    TP.armRZ += 1.35 * trk;
+    TP.armRZ += 1.55 * trk;
     TP.armRX -= 0.30 * trk;
     TP.armLZ -= 0.18 * trk;
     TP.torsoY += 0.10 * trk;
     TP.headX += 0.12 * trk;
     TP.boardX += 0.06 * trk;
   }
+
+  /* --- G7: the carve sway -------------------------------------------
+     She rides an edge even on a straight, so the sway runs all the time.
+     In a hard turn the real lean is much bigger than this and simply
+     carries it along, which is exactly how a longboarder looks. */
+  const sway = RACE.sway;
+  const swaySlow = Math.sin(t * 0.9 + 1.7);
+  const swayBal = 0.75 + 0.35 * Math.sin(t * 0.37);      // it breathes
+  TP.torsoZ += 0.085 * sway * swayBal * glide;
+  TP.torsoX += 0.030 * swaySlow * glide;
+  TP.torsoY += 0.045 * Math.sin(t * 1.3 + 0.4) * glide;
+  TP.headZ -= 0.045 * sway * swayBal * glide;
+  TP.headY += 0.035 * swaySlow * glide;
+  TP.armLZ += 0.150 * sway * swayBal * glide;
+  TP.armRZ += 0.150 * sway * swayBal * glide;
+  TP.armLX += 0.060 * swaySlow * glide;
+  TP.armRX -= 0.060 * swaySlow * glide;
+  TP.foreL += 0.070 * swaySlow * glide;
+  TP.foreR -= 0.070 * swaySlow * glide;
+  TP.boardZ += 0.075 * sway * swayBal * glide;           // the deck rocks edge to edge
+  TP.hairZ += 0.070 * sway * swayBal + 0.02 * swaySlow;
+  TP.backZ += 0.055 * sway * swayBal;
+  TP.hoodZ += 0.050 * sway * swayBal + 0.02 * swaySlow;
+  TP.hemZ += 0.080 * sway * swayBal;
+  TP.hemX += 0.045 * swaySlow;
 
   /* hair + hoodie trailing behind the speed, swinging through the turns */
   const blow = -0.17 * sp - 0.12 * air;
@@ -4731,6 +4871,15 @@ function applyPose() {
   }
   if (RIG.hood) { RIG.hood.rotation.set(POSE.hoodX, 0, POSE.hoodZ); }
   if (RIG.hoodLip) { RIG.hoodLip.rotation.set(POSE.hoodX * 0.8, 0, POSE.hoodZ * 0.7); }
+
+  /* the hem of the hoodie and the long strands of the bob swing with her */
+  if (RIG.hem) { RIG.hem.rotation.set(POSE.hemX, 0, POSE.hemZ); }
+  if (RIG.hemRing) { RIG.hemRing.rotation.set(POSE.hemX * 0.8, 0, POSE.hemZ * 0.9); }
+  for (let i = 0; i < RIG.hairStrands.length; i++) {
+    const st = RIG.hairStrands[i];
+    st.rotation.z = (i % 2 ? 1 : -1) * POSE.hairZ * 0.5;
+    st.rotation.x += POSE.hairX * 0.06;
+  }
 }
 
 /* --- solve the hips from the feet, and keep the board under them ------ */
@@ -9116,6 +9265,7 @@ function resetRun() {
   RACE.lean = 0; RACE.slide = 0; RACE.crouch = 0; RACE.air = 0; RACE.armsUp = 0;
   RACE.hop = 0; RACE.vy = 0; RACE.airborne = false; RACE.ollie = 0;
   RACE.push = 0; RACE.out = 0; RACE.sweep = 0; RACE.steer = 0;
+  RACE.swayPhase = 0; RACE.sway = 0;
   RACE.slideAmt = 0; RACE.slideTime = 0; RACE.slideDistance = 0;
   for (const k in KEYS) KEYS[k] = false;
 
