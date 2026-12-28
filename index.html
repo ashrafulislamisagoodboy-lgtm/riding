@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 23</title>
+<title>Coastal Downhill — Part 24</title>
 <style>
   html, body {
     margin: 0;
@@ -136,13 +136,12 @@ const GAME = {
     fogFar: 700,
     fogDensity: 0.00055,                             // kept for older shaders
     shadowRadius: 3.5,
-    // sky palette (bright anime blue)
-    skyTop: 0x1856cf,
-    skyMid: 0x4c9ff2,
-    skyHorizon: 0xd8f4ff,
-    skyHaze: 0xeafcff,
+    // sky palette — G4: zenith, summer mid, pale horizon, nothing else
+    skyTop: 0x0b6fe0,
+    skyMid: 0x35a7ff,
+    skyHorizon: 0xc9efff,
     skySun: 0xffeecb,
-    skyUnder: 0xa6d4ea,
+    skyUnder: 0xbfe8ff,                              // what the dome shows under the sky line
     skyRadius: 9000
   },
   refs: {}                   // renderer / scene / camera get attached below
@@ -204,17 +203,14 @@ camera.position.set(0, 12, 38);
 GAME.refs.camera = camera;
 
 /* --- sky dome -------------------------------------------------------
-   A large inverted sphere. The gradient runs from deep blue overhead to
-   a bright, hazy light blue at the horizon, with a warm low sun and a
-   touch of dithered grain so the gradient never bands.               */
+   G4: one smooth vertical gradient and nothing else — deep summer blue
+   overhead (#0b6fe0), #35a7ff through the middle, #c9efff at the horizon.
+   No sun disc, no glare, no streaks: the clouds carry the interest.  */
 const skyUniforms = {
   uTop:     { value: new THREE.Color(SET.skyTop) },
   uMid:     { value: new THREE.Color(SET.skyMid) },
   uHorizon: { value: new THREE.Color(SET.skyHorizon) },
-  uHaze:    { value: new THREE.Color(SET.skyHaze) },
-  uSunCol:  { value: new THREE.Color(SET.skySun) },
-  uUnder:   { value: new THREE.Color(SET.skyUnder) },
-  uSunDir:  { value: SET.sunDirection.clone() }
+  uUnder:   { value: new THREE.Color(SET.skyUnder) }
 };
 
 const skyMaterial = new THREE.ShaderMaterial({
@@ -231,34 +227,21 @@ const skyMaterial = new THREE.ShaderMaterial({
   `,
   fragmentShader: /* glsl */`
     varying vec3 vDir;
-    uniform vec3 uTop, uMid, uHorizon, uHaze, uSunCol, uUnder, uSunDir;
+    uniform vec3 uTop, uMid, uHorizon, uUnder;
 
     void main() {
       vec3 d = normalize(vDir);
-      float h = d.y;                                     // -1 down … 1 up
+      float h = clamp(d.y, -1.0, 1.0);                   // -1 down … 1 up
 
-      // three-stop vertical gradient: horizon -> mid -> deep blue zenith
-      vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.17, h));
-      col = mix(col, uTop, smoothstep(0.14, 0.62, h));
+      /* one long, smooth ramp: pale horizon -> summer mid -> deep zenith */
+      vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.34, h));
+      col = mix(col, uTop, smoothstep(0.28, 0.92, h));
 
-      // extra pale haze hugging the horizon line
-      float haze = exp(-max(h, 0.0) * 14.0) * (1.0 - smoothstep(0.0, 0.06, h));
-      col = mix(col, uHaze, haze * 0.18);
+      /* under the sky line the dome just keeps going, so nothing flashes
+         through a gap in the hills */
+      col = mix(col, uUnder, smoothstep(0.0, -0.40, h));
 
-      // soft mist below the horizon (the sea reads this colour in later parts)
-      col = mix(col, uUnder, smoothstep(0.0, -0.55, h) * 0.8);
-
-      // warm light pooling around the low sun
-      vec3 sunDir = normalize(uSunDir);
-      float sd = max(dot(d, sunDir), 0.0);
-      col += uSunCol * pow(sd, 3000.0) * 4.5;            // disc
-      col += uSunCol * pow(sd, 40.0)  * 0.28;            // bloom
-      col += uSunCol * pow(sd, 6.0)   * 0.04;            // wide warm wash
-
-      // faint painted horizon streak
-      col += uHaze * exp(-abs(h - 0.012) * 90.0) * 0.10;
-
-      // dithering keeps the huge smooth gradient free of banding
+      /* a whisper of dithering keeps the long ramp free of banding */
       float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
       col += (grain - 0.5) / 255.0;
 
@@ -303,7 +286,7 @@ scene.add(sun.target);
 GAME.refs.sun = sun;
 
 /* ---------------------------------------------------------------------
-   3b. ANIME SKY — billboard cumulus, cirrus streaks, summer palette
+   3b. ANIME SKY — one gradient dome and puff-built cumulus (G4)
    ------------------------------------------------------------------ */
 const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -316,164 +299,26 @@ function makeSkyRng(seed) {
   };
 }
 
-/* --- cumulus ---------------------------------------------------------
-   Three passes, all into one RGBA canvas:
-   1. splat soft discs into a density field -> the puffy silhouette,
-   2. slice a flat base and keep the alpha feathered at the rim,
-   3. shade from a blurred copy of that mask, so the crown reads sunlit
-      white and the underside picks up a pale blue shadow.               */
-function cumulusDiscs(rnd, variant, tower, spread) {
-  const discs = [];
-  const push = (x, y, r) => discs.push({ x, y, r });
-  const baseY = 0.845;
-  const jit = a => (rnd() - 0.5) * a;
-  const kX = 0.84 + 0.20 * spread;
-
-  const lobes = [
-    { c: 0.40 + jit(0.08), w: 0.15 + rnd() * 0.05, a: 0.38 * tower },
-    { c: 0.64 + jit(0.07), w: 0.12 + rnd() * 0.04, a: 0.26 * tower },
-    { c: 0.23 + jit(0.06), w: 0.11 + rnd() * 0.04, a: 0.20 * tower }
-  ];
-  if (variant === 1 || variant === 3) { lobes[0].a *= 0.84; lobes[0].w *= 1.18; lobes[1].a *= 1.06; }
-  const bumpPhase = rnd() * 6.283;
-  const heightAt = x => {
-    let h = 0;
-    for (const l of lobes) { const d = (x - l.c) / l.w; h += l.a * Math.exp(-d * d); }
-    // scalloped crown: small puffs riding the profile
-    h += 0.020 * Math.sin(x * 33 + bumpPhase) + 0.012 * Math.sin(x * 63 + bumpPhase * 2.1);
-    return Math.max(0, h);
-  };
-  const mx = x => 0.5 + (x - 0.5) * kX;
-
-  // solid body: a dense grid of puffs packed under the height profile
-  for (let x = 0.09; x <= 0.91; x += 0.042) {
-    const h = heightAt(x);
-    if (h < 0.012) continue;
-    for (let y = baseY - 0.015; y >= baseY - h; y -= 0.048) {
-      const t = (baseY - y) / Math.max(0.04, h);
-      push(mx(x) + jit(0.02), y + jit(0.015), 0.055 + 0.030 * Math.min(1, t));
-    }
-  }
-  // crust: a second pass of small puffs sitting right on the profile so the
-  // top edge stays bumpy instead of reading as a smooth ridge
-  for (let x = 0.10; x <= 0.90; x += 0.021) {
-    const h = heightAt(x);
-    push(mx(x) + jit(0.012), baseY - h + jit(0.012), 0.034 + rnd() * 0.022);
-  }
-  // flat base: one dense row, later sliced off
-  for (let x = 0.11; x <= 0.89; x += 0.055) {
-    push(mx(x), baseY - 0.005, 0.070 + rnd() * 0.022);
-  }
-  return discs;
-}
-
-function makeCumulusTexture(seed, variant, tower, spread) {
-  const S = 512;
+/* --- the one shape every cloud is built from -------------------------
+   A soft radial gradient: white in the middle, gone by the rim, nothing
+   drawn in it. Every puff in the sky is one of these, scaled and tinted. */
+function makePuffTexture(seed) {
+  const S = 128;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d');
   const rnd = makeSkyRng(seed);
-
-  const baseY = S * 0.885;
-  const discs = cumulusDiscs(rnd, variant, tower, spread).map(d => ({ x: d.x * S, y: d.y * S, r: d.r * S }));
-
-  // ---- splat the density field and its gradient ----
-  const field = new Float32Array(S * S);
-  const gradX = new Float32Array(S * S);
-  const gradY = new Float32Array(S * S);
-  for (const d of discs) {
-    const x0 = Math.max(0, Math.floor(d.x - d.r)), x1 = Math.min(S - 1, Math.ceil(d.x + d.r));
-    const y0 = Math.max(0, Math.floor(d.y - d.r)), y1 = Math.min(S - 1, Math.ceil(d.y + d.r));
-    const inv = 1 / (d.r * d.r);
-    for (let y = y0; y <= y1; y++) {
-      const dy = y + 0.5 - d.y;
-      for (let x = x0; x <= x1; x++) {
-        const dx = x + 0.5 - d.x;
-        const d2 = (dx * dx + dy * dy) * inv;
-        if (d2 >= 1) continue;
-        const k = 1 - d2, k2 = k * k;
-        const idx = y * S + x;
-        field[idx] += k2 * k;
-        gradX[idx] += -6 * dx * inv * k2;
-        gradY[idx] += -6 * dy * inv * k2;
-      }
-    }
-  }
-
-  // ---- soft mask, then shade from a *blurred* field so the puffs read as
-  //      rounded volume instead of noisy per-disc gradients ----
-  const mask = new Float32Array(S * S);
-  let topMost = S, bottomMost = 0;
-  for (let y = 0; y < S; y++) {
-    const baseFade = 1 - smoothstep(baseY - 8, baseY + 10, y);
-    for (let x = 0; x < S; x++) {
-      const idx = y * S + x;
-      const a = baseFade <= 0 ? 0 : smoothstep(0.085, 0.20, field[idx] * baseFade);
-      mask[idx] = a;
-      if (a > 0.4) { if (y < topMost) topMost = y; if (y > bottomMost) bottomMost = y; }
-    }
-  }
-  const soft = new Float32Array(S * S);
-  const tmp = new Float32Array(S * S);
-  const blurRadius = 14;
-  for (let y = 0; y < S; y++) {                      // horizontal
-    let sum = 0;
-    for (let x = -blurRadius; x < S + blurRadius; x++) {
-      if (x + blurRadius < S) sum += mask[y * S + x + blurRadius];
-      if (x - blurRadius - 1 >= 0 && x - blurRadius - 1 < S) sum -= mask[y * S + x - blurRadius - 1];
-      if (x >= 0 && x < S) tmp[y * S + x] = sum / (2 * blurRadius + 1);
-    }
-  }
-  for (let x = 0; x < S; x++) {                      // vertical
-    let sum = 0;
-    for (let y = -blurRadius; y < S + blurRadius; y++) {
-      if (y + blurRadius < S) sum += tmp[(y + blurRadius) * S + x];
-      if (y - blurRadius - 1 >= 0 && y - blurRadius - 1 < S) sum -= tmp[(y - blurRadius - 1) * S + x];
-      if (y >= 0 && y < S) soft[y * S + x] = sum / (2 * blurRadius + 1);
-    }
-  }
-  const span = Math.max(1, bottomMost - topMost);
-  const img = g.createImageData(S, S);
-  const data = img.data;
-  const Lx = -0.42, Ly = -0.62, Lz = 0.66;
-  const shadow = [0.585, 0.705, 0.910];
-  const white = [1.0, 1.0, 1.0];
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const idx = y * S + x;
-      const a = mask[idx];
-      if (a <= 0.004) continue;
-      const gxs = (soft[idx + 1] - soft[idx - 1]) * 9;
-      const gys = (soft[idx + S] - soft[idx - S]) * 9;
-      let nx = -gxs, ny = -gys;
-      const m = Math.sqrt(nx * nx + ny * ny);
-      if (m > 0.92) { const k = 0.92 / m; nx *= k; ny *= k; }
-      const nz = Math.sqrt(Math.max(0.0, 1 - nx * nx - ny * ny));
-      const diff = Math.max(0, nx * Lx + ny * Ly + nz * Lz);
-      const lit = clamp01(0.30 + 0.95 * diff);
-
-      const t = clamp01((y - topMost) / span);          // 0 crown … 1 base
-      const lowT = smoothstep(0.35, 1.0, t);
-      let r = lerp(shadow[0], white[0], lit);
-      let gg = lerp(shadow[1], white[1], lit);
-      let bb = lerp(shadow[2], white[2], lit);
-      r = lerp(r, 0.600, lowT * 0.55);
-      gg = lerp(gg, 0.722, lowT * 0.55);
-      bb = lerp(bb, 0.950, lowT * 0.55);
-      const warm = (1 - lowT) * 0.06;
-      r = clamp01(r * (1 + warm));
-      gg = clamp01(gg * (1 + warm * 0.8));
-      bb = clamp01(bb * (1 + warm * 0.35));
-
-      const o = idx * 4;
-      data[o] = r * 255;
-      data[o + 1] = gg * 255;
-      data[o + 2] = bb * 255;
-      data[o + 3] = clamp01(a * 1.15) * 255;
-    }
-  }
-  g.putImageData(img, 0, 0);
-
+  const grd = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  const core = 0.40 + rnd() * 0.06;                          // solid body, short soft rim
+  grd.addColorStop(0.00, 'rgba(255,255,255,1)');
+  grd.addColorStop(core, 'rgba(255,255,255,1)');
+  grd.addColorStop(core + 0.16, 'rgba(255,255,255,0.96)');
+  grd.addColorStop(0.72, 'rgba(255,255,255,0.80)');
+  grd.addColorStop(0.85, 'rgba(255,255,255,0.44)');
+  grd.addColorStop(0.94, 'rgba(255,255,255,0.14)');
+  grd.addColorStop(1.00, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, S, S);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
@@ -481,210 +326,173 @@ function makeCumulusTexture(seed, variant, tower, spread) {
   return tex;
 }
 
-/* --- cirrus: thin, wispy high-altitude streaks ------------------- */
-function makeCirrusTexture(seed) {
-  const W = 1024, H = 256;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  const rnd = makeSkyRng(seed);
-  g.clearRect(0, 0, W, H);
+const puffTextures = [makePuffTexture(0x1A3F), makePuffTexture(0x77C2), makePuffTexture(0xB4E9)];
+GAME.refs.cloudTextures = { cumulus: puffTextures, cirrus: [] };
+GAME.refs.puffTextures = puffTextures;
 
-  // two or three soft bands the wisps gather in
-  const bands = [0.30 + rnd() * 0.10, 0.55 + rnd() * 0.10, 0.76 + rnd() * 0.08];
-  for (const cy of bands) {
-    const grd = g.createLinearGradient(0, (cy - 0.12) * H, 0, (cy + 0.12) * H);
-    grd.addColorStop(0, 'rgba(255,255,255,0)');
-    grd.addColorStop(0.5, 'rgba(255,255,255,0.055)');
-    grd.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grd;
-    g.fillRect(0, (cy - 0.12) * H, W, 0.24 * H);
-  }
+/* G4: crowns are pure white, undersides #d7ecff, and nothing in between
+   ever goes grey — the two ends are both light and blue-biased, so a tint
+   between them can only be lighter or bluer, never dirtier. */
+const CLOUD_TOP = new THREE.Color(0xffffff);
+const CLOUD_BASE = new THREE.Color(0xd7ecff);
+const puffMaterials = new Map();
 
-  // thin wisps of very different lengths, each fading at both ends
-  for (let i = 0; i < 62; i++) {
-    const band = bands[Math.floor(rnd() * bands.length)];
-    const cy = (band + (rnd() - 0.5) * 0.13) * H;
-    const len = 110 + Math.pow(rnd(), 1.7) * 620;
-    const cx = W * (0.08 + rnd() * 0.84);
-    const thick = 1.2 + rnd() * 5.5;
-    const tilt = (rnd() - 0.5) * 0.13;
-    const a = 0.035 + rnd() * 0.085;
-    const grd = g.createLinearGradient(cx - len / 2, 0, cx + len / 2, 0);
-    grd.addColorStop(0.0, 'rgba(255,255,255,0)');
-    grd.addColorStop(0.30, 'rgba(255,255,255,' + a.toFixed(3) + ')');
-    grd.addColorStop(0.58, 'rgba(255,255,255,' + (a * 0.7).toFixed(3) + ')');
-    grd.addColorStop(1.0, 'rgba(255,255,255,0)');
-    g.fillStyle = grd;
-    g.beginPath();
-    g.ellipse(cx, cy, len / 2, thick / 2, tilt, 0, Math.PI * 2);
-    g.fill();
+function puffMaterial(texIndex, whiteness, opacity) {
+  const tq = Math.round(clamp01(whiteness) * 16) / 16;
+  const oq = Math.round(clamp01(opacity) * 8) / 8;
+  const key = texIndex + '|' + tq + '|' + oq;
+  let mat = puffMaterials.get(key);
+  if (!mat) {
+    mat = new THREE.SpriteMaterial({
+      map: puffTextures[texIndex],
+      color: CLOUD_BASE.clone().lerp(CLOUD_TOP, tq),
+      transparent: true,
+      opacity: oq,
+      depthWrite: false,
+      fog: false,
+      rotation: 0
+    });
+    puffMaterials.set(key, mat);
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  tex.needsUpdate = true;
-  return tex;
+  return mat;
 }
 
-const cumulusTextures = [
-  makeCumulusTexture(0x51A7, 0, 1.00, 0.80),   // tall summer tower
-  makeCumulusTexture(0x2C93, 1, 0.84, 0.98),   // wide fair-weather heap
-  makeCumulusTexture(0x7BE1, 2, 0.94, 0.66),   // narrow column
-  makeCumulusTexture(0x16CD, 3, 0.74, 0.92),   // low, soft mass
-  makeCumulusTexture(0x6F35, 0, 0.88, 1.00),   // second tower, other seed
-  makeCumulusTexture(0x93B2, 1, 0.70, 0.86)    // squat heap
-];
-const cirrusTextures = [makeCirrusTexture(0x3F11), makeCirrusTexture(0x9A2B)];
-GAME.refs.cloudTextures = { cumulus: cumulusTextures, cirrus: cirrusTextures };
-
-/* --- placement -----------------------------------------------------
-   Every cloud is a camera-facing billboard parked on a direction from
-   the sky centre. Big ones sit high overhead, small ones hug the
-   horizon, and thin cirrus streaks cross the upper sky.             */
+/* ---------------------------------------------------------------------
+   A cumulus as a cluster of sprites: overlapping puffs scattered inside
+   a dome — widest just above a flat base, tapering to a rounded crown —
+   with every puff's colour set by how high in the mass it sits. The
+   cluster turns to face the camera each frame, so the width always shows.
+   ------------------------------------------------------------------ */
 const skyClouds = [];
 GAME.refs.skyClouds = skyClouds;
-const skySunDir = SET.sunDirection.clone();
 
-function addSkyBillboard(opts) {
+function cloudPuffs(width, height, rnd, count) {
+  /* Puffs are scattered inside a dome — wide along a flat base, closing to
+     a rounded crown — never on a grid, so the silhouette stays lumpy and
+     the middle fills in solid while the rim dissolves. */
+  const puffs = [];
+  const n = count;
+  for (let i = 0; i < n; i++) {
+    const u = (i + 0.5) / n;
+    const v = Math.pow(u, 1.30);                            // 0 base … 1 crown, dense low
+    const env = Math.sqrt(Math.max(0.02, 1 - v * v));       // dome half-width at this height
+    const r = height * (0.30 - 0.15 * v) * (0.84 + rnd() * 0.32);
+    const halfX = Math.max(r * 0.55, width * 0.5 * env - r * 0.55);
+    /* golden-ratio spacing, not pure random: the row is always covered
+       edge to edge, so even an 11-puff cloud never collapses to a column */
+    const q = (i * 0.6180339887498949) % 1;
+    puffs.push({
+      x: (q * 2 - 1) * halfX * (0.86 + rnd() * 0.14),
+      y: r * 0.70 + v * Math.max(0, height - r * 1.05),
+      z: (rnd() * 2 - 1) * width * 0.035,
+      r,
+      t: Math.min(1, 0.30 + v * 1.60),                      // white by mid-height, pale blue base
+      op: 0.90 + 0.10 * v
+    });
+  }
+  /* a couple of shoulder lumps so the outline is not a smooth ellipse */
+  const shoulders = width >= 120 ? 3 : 2;
+  for (let i = 0; i < shoulders; i++) {
+    const r = height * (0.20 + rnd() * 0.10);
+    puffs.push({
+      x: (rnd() * 2 - 1) * width * 0.34,
+      y: height * (0.30 + rnd() * 0.26) + r * 0.5,
+      z: (rnd() * 2 - 1) * width * 0.04,
+      r,
+      t: Math.min(1, 0.35 + rnd() * 0.55),
+      op: 0.94 + rnd() * 0.06
+    });
+  }
+  return puffs;
+}
+
+function addCloudCluster(opts) {
+  const rnd = opts.rnd;
+  const width = opts.width, height = opts.height;
+  const group = new THREE.Group();
+  const body = cloudPuffs(width, height, rnd, Math.min(34, Math.max(9, Math.round(width / 9))));
+  const puffs = [];
+
+  for (const P of body) {
+    const mat = puffMaterial(
+      Math.floor(rnd() * puffTextures.length),
+      P.t + (rnd() - 0.5) * 0.10,
+      P.op * (0.94 + rnd() * 0.08)
+    );
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(P.x, P.y, P.z);
+    sprite.scale.set(P.r * 2, P.r * 2, 1);
+    sprite.renderOrder = -60;
+    group.add(sprite);
+    puffs.push({ sprite, r: P.r, y: P.y, t: P.t });
+  }
+
   const rad = opts.elev * Math.PI / 180;
   const cosR = Math.cos(rad);
-  const dirX = Math.cos(opts.az) * cosR;
-  const dirY = Math.sin(rad);
-  const dirZ = Math.sin(opts.az) * cosR;
-  const width = 2 * opts.dist * Math.tan(opts.halfW * Math.PI / 180);
+  group.position.set(
+    Math.cos(opts.az) * cosR * opts.dist,
+    Math.sin(rad) * opts.dist,
+    Math.sin(opts.az) * cosR * opts.dist
+  );
+  scene.add(group);
 
-  const material = new THREE.SpriteMaterial({
-    map: opts.map,
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-    opacity: opts.opacity,
-    color: opts.color
-  });
-  if (opts.rotation) material.rotation = opts.rotation;
-
-  const sprite = new THREE.Sprite(material);
-  sprite.position.set(dirX * opts.dist, dirY * opts.dist, dirZ * opts.dist);
-  sprite.scale.set(width, width * opts.aspect, 1);
-  sprite.renderOrder = -60;
-  scene.add(sprite);
   skyClouds.push({
-    sprite,
-    az: opts.az,
-    elev: opts.elev,
-    dist: opts.dist,
-    spin: opts.spin / opts.dist          // rad / s
+    group, puffs,
+    width, height,
+    az: opts.az, elev: opts.elev, dist: opts.dist,
+    spin: opts.spin / opts.dist
   });
 }
 
 (function buildSkyClouds() {
   const rnd = makeSkyRng(0xC10D5);
-  const pick = arr => arr[Math.floor(rnd() * arr.length)];
-  const warm = new THREE.Color(1.18, 1.16, 1.10);
-  const neutral = new THREE.Color(1.12, 1.15, 1.19);
-  const cool = new THREE.Color(1.00, 1.05, 1.12);
-  const tintFor = (az, elev) => {
-    const rad = elev * Math.PI / 180, cosR = Math.cos(rad);
-    const d = new THREE.Vector3(Math.cos(az) * cosR, Math.sin(rad), Math.sin(az) * cosR).dot(skySunDir);
-    if (d > 0.72) return warm;
-    if (d > 0.1) return neutral;
-    return cool;
-  };
+  const TWO_PI = Math.PI * 2;
 
-  // Clouds gather in clusters: a big tower up high, medium heaps around it
-  // and small ones down on the horizon. That reads as a real summer sky and
-  // keeps enough of them in view as the camera turns.
-  const CLUSTERS = 14;
-  for (let c = 0; c < CLUSTERS; c++) {
-    const baseAz = (c / CLUSTERS) * Math.PI * 2 + 0.25 + rnd() * 0.42;
-    const n = 2 + Math.floor(rnd() * 3);
-    for (let k = 0; k < n; k++) {
-      const band = n === 1 ? 0.4 : k / (n - 1);            // 0 big/high … 1 small/low
-      const az = baseAz + (rnd() - 0.5) * 0.62;
-      const elev = lerp(16.5, 3.4, band) + (rnd() - 0.5) * 3.0;
-      const dist = lerp(2800, 5900, band) + (rnd() - 0.5) * 500;
-      const halfW = lerp(10.2, 3.0, Math.pow(band, 0.85)) * (0.85 + rnd() * 0.35);
-      const aspect = lerp(1.10, 0.62, band) * (0.94 + rnd() * 0.16);
-      addSkyBillboard({
-        az, elev: Math.max(1.2, elev), dist,
-        halfW, aspect,
-        opacity: 0.88 + rnd() * 0.10,
-        color: tintFor(az, elev),
-        map: pick(cumulusTextures),
-        spin: 1.1 + rnd() * 2.0
-      });
-    }
-  }
-
-  // a few lone clouds between the clusters so the gaps are not empty
-  for (let i = 0; i < 12; i++) {
-    const az = (i / 12) * Math.PI * 2 + 0.62 + rnd() * 0.30;
-    const elev = 4 + rnd() * 11;
-    addSkyBillboard({
-      az, elev,
-      dist: 3400 + rnd() * 2400,
-      halfW: 4 + rnd() * 5,
-      aspect: 0.70 + rnd() * 0.28,
-      opacity: 0.86 + rnd() * 0.12,
-      color: tintFor(az, elev),
-      map: pick(cumulusTextures),
-      spin: 1.2 + rnd() * 1.8
+  /* eight huge cumulus, 170–320 m across, riding high over the hill */
+  for (let i = 0; i < 8; i++) {
+    const width = 170 + Math.pow(rnd(), 0.85) * 150;
+    addCloudCluster({
+      rnd, width,
+      height: width * (0.54 + rnd() * 0.20),
+      az: (i / 8) * TWO_PI + 0.16 + (rnd() - 0.5) * 0.40,
+      elev: 7.4 + rnd() * 3.4,
+      dist: 760 + rnd() * 280,
+      spin: 2.6 + rnd() * 2.2
     });
   }
 
-  // thin high streaks, well spread so they never read as stripes
-  for (let i = 0; i < 9; i++) {
-    const az = (i / 9) * Math.PI * 2 + 0.8 + rnd() * 0.62;
-    const elev = 19 + rnd() * 9;
-    addSkyBillboard({
-      az, elev,
-      dist: 4600 + rnd() * 1600,
-      halfW: 17 + rnd() * 15,
-      aspect: 0.12 + rnd() * 0.09,
-      opacity: 0.55 + rnd() * 0.30,
-      color: new THREE.Color(1.0, 1.03, 1.10),
-      map: pick(cirrusTextures),
-      rotation: (rnd() - 0.5) * 0.34,
-      spin: 0.5 + rnd() * 0.6
+  /* a ring of medium heaps, further out and lower */
+  for (let i = 0; i < 7; i++) {
+    const width = 92 + rnd() * 68;
+    addCloudCluster({
+      rnd, width,
+      height: width * (0.50 + rnd() * 0.20),
+      az: (i / 7) * TWO_PI + 1.18 + (rnd() - 0.5) * 0.50,
+      elev: 3.2 + rnd() * 2.8,
+      dist: 980 + rnd() * 420,
+      spin: 3.4 + rnd() * 2.6
+    });
+  }
+
+  /* small puffs down on the horizon, so the far sky is not empty */
+  for (let i = 0; i < 8; i++) {
+    const width = 36 + rnd() * 58;
+    addCloudCluster({
+      rnd, width,
+      height: width * (0.44 + rnd() * 0.22),
+      az: (i / 8) * TWO_PI + 0.28 + (rnd() - 0.5) * 0.42,
+      elev: 1.1 + rnd() * 2.6,
+      dist: 1500 + rnd() * 800,
+      spin: 4.2 + rnd() * 3.0
     });
   }
 })();
 
-/* --- sun bloom ------------------------------------------------------
-   A soft additive sprite sitting on the sun direction, on top of the
-   disc baked into the sky shader.                                   */
-function makeGlowTexture() {
-  const size = 128;
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  const grd = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grd.addColorStop(0.0, 'rgba(255,250,235,1)');
-  grd.addColorStop(0.2, 'rgba(255,238,205,.55)');
-  grd.addColorStop(0.55, 'rgba(255,225,180,.14)');
-  grd.addColorStop(1.0, 'rgba(255,220,170,0)');
-  g.fillStyle = grd;
-  g.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
-  map: makeGlowTexture(),
-  color: 0xffeccb,
-  transparent: true,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  depthTest: false,
-  fog: false,
-  opacity: 0.65
-}));
-sunGlow.position.copy(SET.sunDirection).multiplyScalar(7000);
-sunGlow.scale.setScalar(2600);
-sunGlow.renderOrder = -90;
-scene.add(sunGlow);
+const skyPuffCount = skyClouds.reduce((a, c) => a + c.puffs.length, 0);
+console.log(
+  '[sky] ' + skyClouds.length + ' cumulus clusters · ' + skyPuffCount + ' soft puffs · ' +
+  puffMaterials.size + ' shared materials · no sun disc, no glare, no streaks'
+);
 
 /* ---------------------------------------------------------------------
    4. TRACK SYSTEM
@@ -9284,22 +9092,23 @@ function update(dt) {
   if (LOOP.finished) finishCamera(dt);   // Part 20: round to the celebration
   else placeChaseCamera(dt);     // Part 11: the final chase rig
 
-  // keep the sky dome and the sun bloom centred on the viewer
+  // keep the sky dome centred on the viewer
   sky.position.copy(camera.position);
-  sunGlow.position.copy(camera.position).addScaledVector(SET.sunDirection, 7000);
 
-  // slow sky drift. The billboards ride their own arc around the viewer, so
-  // the painted sky stays put as the road drops 140 m down the coast.
+  // slow sky drift. Every cluster rides its own arc around the viewer and
+  // turns to face the camera, so the puffs always read as volume rather than
+  // as a flat card, and the sky stays put as the road drops down the coast.
   for (let i = 0; i < skyClouds.length; i++) {
     const c = skyClouds[i];
     c.az += c.spin * dt;
     const rad = c.elev * Math.PI / 180;
     const cosR = Math.cos(rad);
-    c.sprite.position.set(
+    c.group.position.set(
       camera.position.x + Math.cos(c.az) * cosR * c.dist,
       camera.position.y + Math.sin(rad) * c.dist,
       camera.position.z + Math.sin(c.az) * cosR * c.dist
     );
+    c.group.lookAt(camera.position);
   }
 
   // slow ocean drift
