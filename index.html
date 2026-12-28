@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 20</title>
+<title>Coastal Downhill — Part 21</title>
 <style>
   html, body {
     margin: 0;
@@ -112,23 +112,26 @@ const GAME = {
   settings: {
     // rendering
     pixelRatioCap: 2,
-    exposure: 1.10,
+    exposure: 1.12,
     antialias: true,
     shadows: true,
     shadowMapSize: 2048,
     fov: 62,
     near: 0.1,
     far: 30000,
-    // lighting
-    sunDirection: { x: 0.46, y: 0.26, z: -0.85 },   // normalised below
-    sunColor: 0xffe3b8,
-    sunIntensity: 2.45,
-    hemiSky: 0xd6eeff,
-    hemiGround: 0xb4a897,
-    hemiIntensity: 2.5,
-    // atmosphere
-    fogColor: 0xd8f2ff,
-    fogDensity: 0.00055,
+    // lighting — G1: a high warm sun over a strong cool sky fill
+    sunDirection: { x: -0.362, y: 0.86, z: -0.357 }, // high (59°), in front and over her left shoulder; downhill runs toward -z
+    sunColor: 0xfff1d2,                              // warm, but not orange
+    sunIntensity: 2.20,
+    hemiSky: 0xbfe3ff,                               // the sky half of the bounce
+    hemiGround: 0x79c850,                            // grass bouncing back up
+    hemiIntensity: 3.0,
+    // atmosphere — G1: linear haze, light blue, 140 m to 700 m
+    fogColor: 0xa9dcff,
+    fogNear: 140,
+    fogFar: 700,
+    fogDensity: 0.00055,                             // kept for older shaders
+    shadowRadius: 3.5,
     // sky palette (bright anime blue)
     skyTop: 0x1856cf,
     skyMid: 0x4c9ff2,
@@ -184,8 +187,8 @@ GAME.refs.renderer = renderer;
 const scene = new THREE.Scene();
 GAME.refs.scene = scene;
 
-// light blue distance fog (matches the horizon so the world melts into sky)
-scene.fog = new THREE.FogExp2(SET.fogColor, SET.fogDensity);
+// G1: linear light-blue haze — clear to 140 m, and the hills are gone by 700 m
+scene.fog = new THREE.Fog(SET.fogColor, SET.fogNear, SET.fogFar);
 
 const camera = new THREE.PerspectiveCamera(
   SET.fov,
@@ -279,14 +282,18 @@ const sun = new THREE.DirectionalLight(SET.sunColor, SET.sunIntensity);
 sun.position.copy(SET.sunDirection).multiplyScalar(120);
 sun.castShadow = SET.shadows;
 sun.shadow.mapSize.set(SET.shadowMapSize, SET.shadowMapSize);
-sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 320;
-sun.shadow.camera.left = -55;
-sun.shadow.camera.right = 55;
-sun.shadow.camera.top = 55;
-sun.shadow.camera.bottom = -55;
-sun.shadow.bias = -0.0005;
-sun.shadow.normalBias = 0.03;
+/* G1: a tight box that rides with her (see stepRide), so 2048 texels cover
+   76 m rather than 110 — short, soft-edged shadows instead of streaks */
+sun.shadow.camera.near = 30;
+sun.shadow.camera.far = 220;
+sun.shadow.camera.left = -38;
+sun.shadow.camera.right = 38;
+sun.shadow.camera.top = 38;
+sun.shadow.camera.bottom = -38;
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
+sun.shadow.radius = SET.shadowRadius || 3.5;      // PCFSoft: the blurred edge
 scene.add(sun);
 scene.add(sun.target);
 GAME.refs.sun = sun;
@@ -1241,9 +1248,11 @@ const LAND = {
 };
 GAME.landscape = LAND;
 
-// slightly thicker haze now that there is a landscape to fade out
-SET.fogDensity = 0.00055;
-scene.fog.density = SET.fogDensity;
+// the haze the landscape fades into (G1: linear, 140 m → 700 m)
+scene.fog.color.setHex(SET.fogColor);
+scene.fog.near = SET.fogNear;
+scene.fog.far = SET.fogFar;
+SET.fogDensity = 0.00055;                          // kept for the two hand-written shaders
 
 /* ---------------------------------------------------------------------
    5a. FAST VALUE NOISE (table based — cheap enough to run over the
@@ -1603,7 +1612,8 @@ buildTerrain();
     uFoamColor: { value: new THREE.Color(0xf4feff) },
     uSunColor: { value: new THREE.Color(0xfff0cf) },
     uFogColor: { value: new THREE.Color(SET.fogColor) },
-    uFogDensity: { value: SET.fogDensity }
+    uFogNear: { value: SET.fogNear },
+    uFogFar: { value: SET.fogFar }
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -1617,7 +1627,7 @@ buildTerrain();
       }
     `,
     fragmentShader: /* glsl */`
-      uniform float uTime, uFogDensity;
+      uniform float uTime, uFogNear, uFogFar;
       uniform vec3 uDeep, uShallow, uFoamColor, uSunColor, uFogColor;
       uniform sampler2D uFoam;
       varying vec3 vWorld;
@@ -1641,7 +1651,7 @@ buildTerrain();
         col += uSunColor * pow(max(0.0, 1.0 - abs(f1 - 0.45) * 2.4), 10.0) * 0.12;
 
         float dist = length(vWorld - cameraPosition);
-        float fog = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+        float fog = smoothstep(uFogNear, uFogFar, dist);      // G1: linear, like the scene
         col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
 
         gl_FragColor = vec4(col, 1.0);
@@ -2112,7 +2122,7 @@ scene.add(vegGroup);
   }
 
   const treeMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true, flatShading: true, roughness: 0.96, metalness: 0
+    vertexColors: true, roughness: 0.96, metalness: 0
   });
   const treeMeshes = [];
   for (let k = 0; k < TREE_KINDS.length; k++) {
@@ -2176,7 +2186,7 @@ scene.add(vegGroup);
     });
   }
   const tuftMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true, flatShading: true, roughness: 1.0, metalness: 0,
+    vertexColors: true, roughness: 1.0, metalness: 0,
     side: THREE.DoubleSide
   });
   const tuftGeo = buildTuftGeometry();
@@ -2270,7 +2280,7 @@ scene.add(vegGroup);
   patchGeo.computeVertexNormals();
   patchGeo.computeBoundingSphere();
   const patchMaterial = new THREE.MeshStandardMaterial({
-    map: LAND.grassTexture, vertexColors: true, flatShading: true,
+    map: LAND.grassTexture, vertexColors: true,
     roughness: 1.0, metalness: 0
   });
   const patchMesh = new THREE.Mesh(patchGeo, patchMaterial);
@@ -2335,10 +2345,10 @@ GAME.refs.props = PROPS;
 
 /* painted wood and painted steel — the two finishes the props need */
 const propWood = new THREE.MeshStandardMaterial({
-  vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0.02
+  vertexColors: true, roughness: 0.92, metalness: 0.02
 });
 const propPaint = new THREE.MeshStandardMaterial({
-  vertexColors: true, flatShading: true, roughness: 0.44, metalness: 0.22
+  vertexColors: true, roughness: 0.44, metalness: 0.22
 });
 
 /* --- frame helpers -------------------------------------------------- */
@@ -2866,7 +2876,8 @@ const wetUniforms = {
   uSunColor: { value: new THREE.Color(SET.skySun) },
   uSunDir: { value: SET.sunDirection.clone() },
   uFogColor: { value: new THREE.Color(SET.fogColor) },
-  uFogDensity: { value: SET.fogDensity },
+  uFogNear: { value: SET.fogNear },
+  uFogFar: { value: SET.fogFar },
   uOpacity: { value: 1.0 },
   uCloudScale: { value: 0.0021 }
 };
@@ -2893,7 +2904,7 @@ const wetMaterial = new THREE.ShaderMaterial({
     }
   `,
   fragmentShader: /* glsl */`
-    uniform float uTime, uFogDensity, uOpacity, uCloudScale;
+    uniform float uTime, uFogNear, uFogFar, uOpacity, uCloudScale;
     uniform vec3 uSkyTop, uSkyMid, uSkyHorizon, uCloudColor, uWetBase;
     uniform vec3 uSunColor, uSunDir, uFogColor;
     varying vec3 vWorld;
@@ -2962,7 +2973,7 @@ const wetMaterial = new THREE.ShaderMaterial({
       float alpha = uOpacity * smoothstep(0.0, 1.0, endFade) * smoothstep(0.0, 1.0, sideFade);
       if (alpha < 0.02) discard;
 
-      float fog = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+      float fog = smoothstep(uFogNear, uFogFar, dist);      // G1: linear, like the scene
       col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
 
       gl_FragColor = vec4(col, alpha);
