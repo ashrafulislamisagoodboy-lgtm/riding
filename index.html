@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 19</title>
+<title>Coastal Downhill — Part 20</title>
 <style>
   html, body {
     margin: 0;
@@ -3966,9 +3966,16 @@ function stepRide(dt) {
 
   RACE.speed = clamp(RACE.speed + accel * dt, 0, V_MAX);
 
-  /* she rolls to a stop under the torii, then the cheer takes over */
+  /* she rolls up to the torii, then the cheer takes over. Part 20: the last
+     few metres are ridden at a walking pace so she actually passes under the
+     gate — the brake is the finish phase's business, not the hill's. */
   if (RACE.distance > FINISH_AT - 45) {
-    RACE.speed = Math.min(RACE.speed, Math.max(0, (FINISH_AT - RACE.distance) * 0.6));
+    const toLine = FINISH_AT - RACE.distance;
+    RACE.speed = Math.min(RACE.speed, Math.max(toLine > 0 ? 1.4 : 0, toLine * 0.75));
+  }
+  /* Part 20: across the line it is the brake, not the hill, that stops her */
+  if (RACE.phase === 'finish') {
+    RACE.speed = damp(RACE.speed, 0, LOOP_RULES.stopTau, dt);
   }
 
   RACE.distance = Math.min(TRACK.length - 2.5, RACE.distance + RACE.speed * dt);
@@ -4003,7 +4010,8 @@ function stepRide(dt) {
   RACE.crouch = damp(RACE.crouch, clamp(a / 5.5, 0, 1), 0.30, dt);
 
   /* --- arms up once the finish line is close ------------------------- */
-  const cheerTarget = (RACE.phase === 'ride' && FINISH_AT - RACE.distance < 26) ? 1 : 0;
+  const cheerTarget = (RACE.phase === 'finish' ||
+    (RACE.phase === 'ride' && FINISH_AT - RACE.distance < 26)) ? 1 : 0;
   RACE.armsUp = damp(RACE.armsUp, cheerTarget, 0.55, dt);
 
   /* ---------------- put her on the spline ---------------- */
@@ -7062,6 +7070,7 @@ function setPaused(on) {
     HUD_RIGHT.btn.setAttribute('aria-label', HUD_STATE.paused ? 'Resume' : 'Pause');
     HUD_RIGHT.btn.setAttribute('title', HUD_STATE.paused ? 'Resume' : 'Pause');
   }
+  if (typeof loopOnPause === 'function') loopOnPause(HUD_STATE.paused);   // Part 20
   return HUD_STATE.paused;
 }
 
@@ -7084,7 +7093,7 @@ function hudGap(gap) {
 function stepHud(dt) {
   const step = (dt > 0) ? dt : 0;
 
-  const clock = hudTime(RACE.t);
+  const clock = hudTime(raceClock());      // Part 20: the clock stops on the line
   if (clock !== HUD_STATE.timerText) {
     HUD_STATE.timerText = clock;
     HUD_TIMER.value.textContent = clock;
@@ -7902,7 +7911,8 @@ function stepSound() {
 
   const ctx = SOUND.ctx;
   const now = ctx.currentTime;
-  const paused = (typeof HUD_STATE !== 'undefined' && HUD_STATE && HUD_STATE.paused);
+  const paused = (typeof HUD_STATE !== 'undefined' && HUD_STATE && HUD_STATE.paused) ||
+    (typeof LOOP !== 'undefined' && LOOP && !LOOP.started);
   const wetness = (typeof WET !== 'undefined' && WET.wetnessAt) ? WET.wetnessAt(RACE.distance) : 0;
   const sp = clamp(RACE.speed / V_MAX, 0, 1.1);
   const grounded = !RACE.airborne;
@@ -7981,6 +7991,888 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
+   5u. THE LOOP — the start, the line, the sheet (Part 20)
+   ------------------------------------------------------------------
+   One run, beginning to end:
+
+     start ....... a card over the scene: the title, the controls and a
+                   yellow Ride button. Nothing moves until it is pressed —
+                   the clock, her first three pushes and Ren all begin on
+                   that click.
+     the line .... crossing the torii stops the clock, rolls her to a stop,
+                   lifts both arms, and eases the lens round to a front
+                   three-quarter view of the celebration.
+     the sheet ... bottom left, a moment later: You beat Ren / Ren beat
+                   you, the time, the points with the fast-time bonus
+                   already in them, the tricks landed, and two buttons —
+                   a yellow Ride again and a dark Choose a road.
+     a road ...... Coastal Road, selected; two roads still locked.
+     pause ....... Resume and Restart, and the best time kept between
+                   visits in localStorage.
+   ------------------------------------------------------------------ */
+var LOOP_READY = false;          // var: earlier blocks may call in before this runs
+
+const LOOP_RULES = {
+  startDistance: 3,              // where Part 11 put her feet on the line
+  fastBonusAt: 2150,             // what a 1:23 finish is worth...
+  fastBonusTime: 83,             // ...at exactly 1:23
+  fastBonusPerSecond: 12,        // a second either side is worth this much
+  fastBonusMax: 3600,
+  resultsDelay: 1.7,             // the cheer gets a beat before the sheet
+  stopTau: 0.85,                 // how quickly she rolls to a stop past the gate
+  camTau: 0.55,                  // and how smoothly the lens comes round
+  camDist: 2.9,                  // the finish shot: up the road...
+  camSide: 2.5,                  // ...off her right...
+  camUp: 1.45,                   // ...at chest height...
+  camAimUp: 1.02,                // ...looking at her chest
+  camFov: 52,
+  camTilt: -0.06,                // a small hero lean on the frame
+  bestKey: 'coastal-downhill.best',
+  roads: [
+    { id: 'coastal', name: 'Coastal Road', sub: '1849 m · 7 wet patches · 3 ramps', locked: false },
+    { id: 'harbour', name: 'Harbour Climb', sub: 'locked — coming in a later build', locked: true },
+    { id: 'night', name: 'Night Ridge', sub: 'locked — coming in a later build', locked: true }
+  ]
+};
+
+/* var, not const: Part 18's stepHud is built and called before this block,
+   and it asks raceClock() what to show. */
+var LOOP = {
+  started: false,
+  finished: false,
+  sinceFinish: 0,
+  resultsShown: false,
+  finalTime: 0,
+  bonus: 0,
+  score: 0,
+  total: 0,
+  tricks: 0,
+  won: false,
+  newBest: false,
+  best: null,
+  road: 'coastal',
+  camLook: null,
+  camTilt: 0,
+  ui: {},
+  runs: 0
+};
+
+/* --- the arithmetic of the sheet -------------------------------------- */
+function fastBonus(t) {
+  const raw = LOOP_RULES.fastBonusAt +
+    LOOP_RULES.fastBonusPerSecond * (LOOP_RULES.fastBonusTime - t);
+  return Math.round(clamp(raw, 0, LOOP_RULES.fastBonusMax));
+}
+
+function groupNumber(n) {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/* the clock stops on the line, whatever the animation clock is doing */
+function raceClock() {
+  return (LOOP && LOOP.finished) ? LOOP.finalTime : RACE.t;
+}
+
+/* --- the best time, kept between visits -------------------------------- */
+function readBest() {
+  try {
+    const store = window.localStorage;
+    if (!store) return null;
+    const raw = store.getItem(LOOP_RULES.bestKey);
+    if (raw === null || raw === undefined || raw === '') return null;
+    const v = Number(raw);
+    return (isFinite(v) && v > 0) ? v : null;
+  } catch (err) {
+    return null;                 // a locked-down browser just forgets
+  }
+}
+
+function saveBest(t) {
+  const prev = readBest();
+  LOOP.best = (prev === null || t < prev) ? t : prev;
+  const fresh = prev === null || t < prev;
+  if (fresh) {
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(LOOP_RULES.bestKey, String(Math.round(t * 10) / 10));
+      }
+    } catch (err) { /* private mode, file://, no storage: carry on */ }
+  }
+  return fresh;
+}
+
+/* --- the sheet, in the corner ----------------------------------------- */
+const LOOP_STYLES = (function buildLoopStyles() {
+  const st = document.createElement('style');
+  st.id = 'loop-styles';
+  st.textContent = [
+    '/* Part 20: the start card, the sheet, the roads and the pause menu */',
+    ':root { --ui-ink: #eaf3ff; --ui-deep: #0c1e3a; --ui-edge: #0a1e3c; --ui-gold: #ffd94a; }',
+    '.btn { font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif);',
+    '  font-weight: 800; letter-spacing: .02em; border: 0; border-radius: 13px; cursor: pointer;',
+    '  padding: 12px 22px; transition: transform .10s ease, filter .15s ease; }',
+    '.btn:active { transform: translateY(2px); }',
+    '.btn:focus-visible { outline: 2px solid #9ecbff; outline-offset: 3px; }',
+    '.btn-yellow { background: linear-gradient(180deg, #ffe066, #ffc21f); color: #241a06;',
+    '  box-shadow: 0 5px 0 #b3861a, 0 14px 26px rgba(4,10,22,.45); }',
+    '.btn-yellow:hover { filter: brightness(1.05); }',
+    '.btn-dark { background: linear-gradient(180deg, #16294a, #0b1730); color: #d9e8ff;',
+    '  border: 1px solid rgba(150,190,255,.24); box-shadow: 0 5px 0 rgba(2,8,18,.8); }',
+    '.btn-dark:hover { filter: brightness(1.15); }',
+
+    '/* ---- the start card ---- */',
+    '#start-screen { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;',
+    '  background: radial-gradient(120% 90% at 50% 28%, rgba(6,16,34,.18), rgba(3,8,18,.78));',
+    '  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);',
+    '  opacity: 1; transition: opacity .45s ease;',
+    '  font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif); }',
+    '#start-screen.hidden { opacity: 0; pointer-events: none; }',
+    '#start-card { width: min(540px, calc(100vw - 44px)); padding: 34px 34px 28px; border-radius: 22px;',
+    '  text-align: center; color: var(--ui-ink);',
+    '  background: linear-gradient(180deg, rgba(13,32,62,.88), rgba(7,18,36,.94));',
+    '  border: 1px solid rgba(150,190,255,.22); box-shadow: 0 26px 70px rgba(2,8,20,.62); }',
+    '#start-kicker { font-size: 10px; font-weight: 800; letter-spacing: .34em;',
+    '  text-transform: uppercase; opacity: .58; }',
+    '#start-title { margin: 10px 0 8px; font-size: 46px; font-weight: 800; line-height: 1;',
+    '  letter-spacing: -.015em; color: #ffffff; -webkit-text-stroke: 2px var(--ui-edge);',
+    '  text-shadow: 0 3px 0 var(--ui-edge), 0 16px 34px rgba(2,8,20,.55); }',
+    '#start-sub { margin: 0 auto 20px; max-width: 36ch; font-size: 13px; font-weight: 600;',
+    '  line-height: 1.55; opacity: .76; }',
+    '#start-keys { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;',
+    '  list-style: none; padding: 0; margin: 0 0 24px; }',
+    '#start-keys li { display: flex; align-items: center; gap: 7px; padding: 6px 11px 7px;',
+    '  border-radius: 999px; background: rgba(255,255,255,.07); font-size: 12px; font-weight: 700; }',
+    '#start-keys kbd { font-family: inherit; font-size: 11px; font-weight: 800; padding: 3px 7px 4px;',
+    '  border-radius: 6px; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.22); }',
+    '#start-btn { font-size: 20px; padding: 14px 52px 15px; }',
+    '#start-best { margin-top: 14px; font-size: 11px; font-weight: 700; letter-spacing: .16em;',
+    '  text-transform: uppercase; opacity: .52; }',
+
+    '/* ---- the sheet, bottom left ---- */',
+    '#results { position: fixed; left: 26px; bottom: 18px; z-index: 30;',
+    '  width: min(352px, calc(100vw - 52px)); padding: 20px 22px 18px; border-radius: 18px;',
+    '  color: var(--ui-ink); font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif);',
+    '  background: linear-gradient(180deg, rgba(13,32,62,.88), rgba(7,18,36,.95));',
+    '  border: 1px solid rgba(150,190,255,.20); box-shadow: 0 20px 54px rgba(2,8,20,.6);',
+    '  opacity: 0; transform: translateY(12px); pointer-events: none;',
+    '  transition: opacity .38s ease, transform .38s ease; }',
+    '#results.on { opacity: 1; transform: none; pointer-events: auto; }',
+    '#res-head { font-size: 25px; font-weight: 800; line-height: 1; color: #ffffff;',
+    '  -webkit-text-stroke: 1.5px var(--ui-edge);',
+    '  text-shadow: 0 2px 0 var(--ui-edge), 0 10px 22px rgba(2,8,20,.5); }',
+    '#res-head.lost { color: #f4f8ff; }',
+    '.res-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;',
+    '  padding: 9px 0 8px; border-top: 1px solid rgba(150,190,255,.14); }',
+    '.res-row:first-of-type { margin-top: 13px; }',
+    '.res-row span { font-size: 10px; font-weight: 800; letter-spacing: .17em;',
+    '  text-transform: uppercase; opacity: .58; }',
+    '.res-row b { font-size: 22px; font-weight: 800; letter-spacing: .01em; font-variant-numeric: tabular-nums; }',
+    '.res-row em { display: block; font-size: 10px; font-style: normal; font-weight: 700;',
+    '  letter-spacing: .06em; color: var(--ui-gold); opacity: .95; }',
+    '#res-points { color: #ffffff; }',
+    '.res-btns { display: flex; gap: 10px; margin-top: 16px; }',
+    '.res-btns .btn { flex: 1 1 0; font-size: 14px; padding: 11px 10px 12px; }',
+    '#res-best { margin-top: 10px; font-size: 10px; font-weight: 700; letter-spacing: .16em;',
+    '  text-transform: uppercase; opacity: .46; }',
+    '#res-best.fresh { color: var(--ui-gold); opacity: .9; }',
+
+    '/* once she is home the pause button has nothing left to pause */',
+    '#debug-speed, #score-hud { transition: opacity .35s ease; }',
+    '#hud-root.finished #debug-speed, #hud-root.finished #score-hud { opacity: 0; }',
+    '#hud-root.finished #pause-btn { opacity: 0; pointer-events: none; }',
+
+    '/* ---- choose a road ---- */',
+    '#roads { position: fixed; inset: 0; z-index: 36; display: grid; place-items: center;',
+    '  background: rgba(3,8,18,.55); opacity: 0; pointer-events: none; transition: opacity .22s ease;',
+    '  font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif); }',
+    '#roads.on { opacity: 1; pointer-events: auto; }',
+    '#roads-card { width: min(430px, calc(100vw - 40px)); padding: 22px 22px 18px; border-radius: 18px;',
+    '  color: var(--ui-ink); background: linear-gradient(180deg, rgba(13,32,62,.94), rgba(7,18,36,.97));',
+    '  border: 1px solid rgba(150,190,255,.22); box-shadow: 0 26px 66px rgba(2,8,20,.7); }',
+    '#roads-title { font-size: 20px; font-weight: 800; margin-bottom: 4px; }',
+    '#roads-sub { font-size: 11px; font-weight: 700; letter-spacing: .12em;',
+    '  text-transform: uppercase; opacity: .5; margin-bottom: 12px; }',
+    '.road { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-top: 8px;',
+    '  border-radius: 12px; background: rgba(255,255,255,.05);',
+    '  border: 1px solid rgba(150,190,255,.10); }',
+    '.road-name { font-size: 15px; font-weight: 800; }',
+    '.road-sub { font-size: 10px; font-weight: 700; letter-spacing: .10em;',
+    '  text-transform: uppercase; opacity: .55; }',
+    '.road-mark { width: 22px; text-align: center; font-size: 15px; }',
+    '.road.selected { background: rgba(255,217,74,.13); border-color: rgba(255,217,74,.55); }',
+    '.road.selected .road-mark, .road.selected .road-name { color: var(--ui-gold); }',
+    '.road.locked { opacity: .46; }',
+    '#roads-close { margin-top: 16px; width: 100%; font-size: 14px; padding: 11px 10px 12px; }',
+
+    '/* ---- pause ---- */',
+    '#pause-menu { position: fixed; inset: 0; z-index: 34; display: grid; place-items: center;',
+    '  background: rgba(3,8,18,.55); opacity: 0; pointer-events: none; transition: opacity .2s ease;',
+    '  font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif); }',
+    '#pause-menu.on { opacity: 1; pointer-events: auto; }',
+    '#pause-card { width: min(320px, calc(100vw - 40px)); padding: 22px; border-radius: 18px;',
+    '  text-align: center; color: var(--ui-ink);',
+    '  background: linear-gradient(180deg, rgba(13,32,62,.94), rgba(7,18,36,.97));',
+    '  border: 1px solid rgba(150,190,255,.22); box-shadow: 0 26px 66px rgba(2,8,20,.7); }',
+    '#pause-title { font-size: 24px; font-weight: 800; margin-bottom: 4px; }',
+    '#pause-sub { font-size: 10px; font-weight: 700; letter-spacing: .16em;',
+    '  text-transform: uppercase; opacity: .5; margin-bottom: 16px; }',
+    '.pause-btn { display: block; width: 100%; margin-top: 9px; font-size: 15px; padding: 12px 10px 13px; }',
+    '#pause-restart { font-size: 14px; }'
+  ].join('\n');
+  document.head.appendChild(st);
+  return st;
+})();
+
+/* --- the start card ---------------------------------------------------- */
+LOOP.ui.start = (function buildStart() {
+  const wrap = document.createElement('div');
+  wrap.id = 'start-screen';
+
+  const card = document.createElement('div');
+  card.id = 'start-card';
+
+  const kicker = document.createElement('div');
+  kicker.id = 'start-kicker';
+  kicker.textContent = 'Coastal Road · Downhill';
+
+  const title = document.createElement('h1');
+  title.id = 'start-title';
+  title.textContent = 'Coastal Downhill';
+
+  const sub = document.createElement('p');
+  sub.id = 'start-sub';
+  sub.textContent = 'Beat Ren to the torii gate. Slide the corners, land the flips, and keep the wheels on the tarmac.';
+
+  const keys = document.createElement('ul');
+  keys.id = 'start-keys';
+  for (const [k, label] of [['◀ ▶', 'steer'], ['▲', 'speed up'], ['Space', 'slide'], ['J', 'jump'], ['M', 'mute']]) {
+    const li = document.createElement('li');
+    const kbd = document.createElement('kbd');
+    kbd.textContent = k;
+    const span = document.createElement('span');
+    span.textContent = label;
+    li.appendChild(kbd);
+    li.appendChild(span);
+    keys.appendChild(li);
+  }
+
+  const btn = document.createElement('button');
+  btn.id = 'start-btn';
+  btn.className = 'btn btn-yellow';
+  btn.type = 'button';
+  btn.textContent = 'Ride';
+  btn.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    if (e && e.preventDefault) e.preventDefault();
+    startRun();
+  });
+
+  const best = document.createElement('div');
+  best.id = 'start-best';
+  best.textContent = '';
+
+  card.appendChild(kicker);
+  card.appendChild(title);
+  card.appendChild(sub);
+  card.appendChild(keys);
+  card.appendChild(btn);
+  card.appendChild(best);
+  wrap.appendChild(card);
+  document.body.appendChild(wrap);
+
+  return { wrap: wrap, card: card, title: title, btn: btn, best: best, keys: keys };
+})();
+
+/* --- the sheet --------------------------------------------------------- */
+LOOP.ui.results = (function buildResults() {
+  const box = document.createElement('div');
+  box.id = 'results';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Result');
+
+  const head = document.createElement('div');
+  head.id = 'res-head';
+  head.textContent = 'You beat Ren';
+
+  const mkRow = (id, label) => {
+    const row = document.createElement('div');
+    row.className = 'res-row';
+    const name = document.createElement('span');
+    name.textContent = label;
+    const value = document.createElement('b');
+    value.id = id;
+    value.textContent = '—';
+    const note = document.createElement('em');
+    note.id = id + '-note';
+    note.textContent = '';
+    const right = document.createElement('div');
+    right.appendChild(value);
+    right.appendChild(note);
+    row.appendChild(name);
+    row.appendChild(right);
+    box.appendChild(row);
+    return { row: row, value: value, note: note };
+  };
+
+  box.appendChild(head);
+  const timeRow = mkRow('res-time', 'Time');
+  const pointsRow = mkRow('res-points', 'Points');
+  const tricksRow = mkRow('res-tricks', 'Tricks');
+
+  const btns = document.createElement('div');
+  btns.className = 'res-btns';
+  const again = document.createElement('button');
+  again.id = 'ride-again';
+  again.type = 'button';
+  again.className = 'btn btn-yellow';
+  again.textContent = 'Ride again';
+  again.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    restartRun();
+  });
+  const road = document.createElement('button');
+  road.id = 'choose-road';
+  road.type = 'button';
+  road.className = 'btn btn-dark';
+  road.textContent = 'Choose a road';
+  road.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    openRoads(true);
+  });
+  btns.appendChild(again);
+  btns.appendChild(road);
+
+  const best = document.createElement('div');
+  best.id = 'res-best';
+  best.textContent = '';
+
+  box.appendChild(btns);
+  box.appendChild(best);
+  document.body.appendChild(box);
+
+  return {
+    box: box, head: head, time: timeRow.value, points: pointsRow.value, pointsNote: pointsRow.note,
+    tricks: tricksRow.value, again: again, road: road, best: best
+  };
+})();
+
+/* --- choose a road ----------------------------------------------------- */
+LOOP.ui.roads = (function buildRoads() {
+  const wrap = document.createElement('div');
+  wrap.id = 'roads';
+  const card = document.createElement('div');
+  card.id = 'roads-card';
+  const title = document.createElement('div');
+  title.id = 'roads-title';
+  title.textContent = 'Choose a road';
+  const sub = document.createElement('div');
+  sub.id = 'roads-sub';
+  sub.textContent = 'Two more are still being cut';
+
+  card.appendChild(title);
+  card.appendChild(sub);
+
+  const rows = LOOP_RULES.roads.map((r) => {
+    const row = document.createElement('div');
+    row.className = 'road' + (r.id === LOOP.road ? ' selected' : '') + (r.locked ? ' locked' : '');
+    row.setAttribute('data-road', r.id);
+    const mark = document.createElement('div');
+    mark.className = 'road-mark';
+    mark.textContent = r.locked ? '🔒' : '✓';
+    const body = document.createElement('div');
+    const name = document.createElement('div');
+    name.className = 'road-name';
+    name.textContent = r.name;
+    const note = document.createElement('div');
+    note.className = 'road-sub';
+    note.textContent = r.sub;
+    body.appendChild(name);
+    body.appendChild(note);
+    row.appendChild(mark);
+    row.appendChild(body);
+    if (!r.locked) {
+      row.addEventListener('click', (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        pickRoad(r.id);
+      });
+    }
+    card.appendChild(row);
+    return row;
+  });
+
+  const close = document.createElement('button');
+  close.id = 'roads-close';
+  close.type = 'button';
+  close.className = 'btn btn-dark';
+  close.textContent = 'Back';
+  close.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    openRoads(false);
+  });
+  card.appendChild(close);
+
+  wrap.appendChild(card);
+  document.body.appendChild(wrap);
+  return { wrap: wrap, card: card, rows: rows, close: close };
+})();
+
+/* --- pause ------------------------------------------------------------- */
+LOOP.ui.pause = (function buildPause() {
+  const wrap = document.createElement('div');
+  wrap.id = 'pause-menu';
+  const card = document.createElement('div');
+  card.id = 'pause-card';
+  const title = document.createElement('div');
+  title.id = 'pause-title';
+  title.textContent = 'Paused';
+  const sub = document.createElement('div');
+  sub.id = 'pause-sub';
+  sub.textContent = 'M mutes · Esc resumes';
+
+  const resume = document.createElement('button');
+  resume.id = 'pause-resume';
+  resume.type = 'button';
+  resume.className = 'btn btn-yellow pause-btn';
+  resume.textContent = 'Resume';
+  resume.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    setPaused(false);
+  });
+
+  const restart = document.createElement('button');
+  restart.id = 'pause-restart';
+  restart.type = 'button';
+  restart.className = 'btn btn-dark pause-btn';
+  restart.textContent = 'Restart';
+  restart.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    restartRun();
+  });
+
+  card.appendChild(title);
+  card.appendChild(sub);
+  card.appendChild(resume);
+  card.appendChild(restart);
+  wrap.appendChild(card);
+  document.body.appendChild(wrap);
+  return { wrap: wrap, card: card, resume: resume, restart: restart };
+})();
+
+/* --- the sheet's own state -------------------------------------------- */
+function showResults() {
+  if (!LOOP.finished || LOOP.resultsShown) return false;
+  LOOP.resultsShown = true;
+  const u = LOOP.ui.results;
+  u.head.textContent = LOOP.won ? 'You beat Ren' : 'Ren beat you';
+  u.head.className = LOOP.won ? '' : 'lost';
+  u.time.textContent = hudTime(LOOP.finalTime);
+  u.points.textContent = groupNumber(LOOP.total);
+  u.pointsNote.textContent = 'incl. +' + groupNumber(LOOP.bonus) + ' fast time';
+  u.tricks.textContent = String(LOOP.tricks);
+  u.best.textContent = LOOP.newBest
+    ? 'New best time'
+    : (LOOP.best !== null ? 'Best ' + hudTime(LOOP.best) : '');
+  u.best.className = LOOP.newBest ? 'fresh' : '';
+  u.box.classList.add('on');
+  return true;
+}
+
+function hideResults() {
+  LOOP.resultsShown = false;
+  if (LOOP.ui.results) LOOP.ui.results.box.classList.remove('on');
+  return false;
+}
+
+function openRoads(on) {
+  if (!LOOP.ui.roads) return false;
+  LOOP.ui.roads.wrap.classList.toggle('on', !!on);
+  return !!on;
+}
+
+function pickRoad(id) {
+  const road = LOOP_RULES.roads.find((r) => r.id === id);
+  if (!road || road.locked) return false;
+  LOOP.road = id;
+  LOOP.ui.roads.rows.forEach((row) => {
+    row.classList.toggle('selected', row.getAttribute('data-road') === id);
+  });
+  openRoads(false);
+  return true;
+}
+
+function loopOnPause(on) {
+  if (!LOOP_READY) return;
+  const menu = LOOP.ui.pause;
+  if (!menu) return;
+  menu.wrap.classList.toggle('on', !!on && LOOP.started && !LOOP.finished);
+}
+
+/* --- the run itself ---------------------------------------------------- */
+function resetRun() {
+  /* her */
+  RACE.t = 0;
+  RACE.phase = 'push';
+  RACE.distance = LOOP_RULES.startDistance;
+  PLAYER.distance = RACE.distance;
+  RACE.lateral = 0;
+  RACE.speed = START_SPEED;
+  RACE.prevSpeed = START_SPEED;
+  RACE.steerInput = 0; RACE.tuck = 0; RACE.grass = 0; RACE.buzz = 0; RACE.accel = 0;
+  RACE.lean = 0; RACE.slide = 0; RACE.crouch = 0; RACE.air = 0; RACE.armsUp = 0;
+  RACE.hop = 0; RACE.vy = 0; RACE.airborne = false; RACE.ollie = 0;
+  RACE.push = 0; RACE.out = 0; RACE.sweep = 0; RACE.steer = 0;
+  RACE.slideAmt = 0; RACE.slideTime = 0; RACE.slideDistance = 0;
+  for (const k in KEYS) KEYS[k] = false;
+
+  /* Ren, and the duel */
+  REN.distance = RACE.distance + REN_RULES.start;
+  REN.lateral = 0; REN.speed = 0; REN.prevSpeed = 0; REN.lean = 0; REN.slide = 0;
+  REN.crouch = 0; REN.rub = 1; REN.gap = REN_RULES.start;
+  REN.gapMin = 1e9; REN.gapMax = -1e9; REN.phase = 'ride';
+  DUEL.gap = REN_RULES.start; DUEL.renAhead = true; DUEL.pastRen = false;
+  DUEL.passedAt = null;
+  if (DUEL.events) DUEL.events.length = 0;
+
+  /* the hill */
+  if (TRAFFIC && TRAFFIC.reset) TRAFFIC.reset();
+  if (OBST && OBST.reset) OBST.reset();
+  if (SLIDE && SLIDE.reset) SLIDE.reset(true);
+  if (TRICK && TRICK.reset) TRICK.reset(true);
+  if (SCORE && SCORE.reset) SCORE.reset(true);
+  if (JUICE && JUICE.reset) JUICE.reset();
+  if (SPRAY && SPRAY.kill) SPRAY.kill();
+  if (TUT) { TUT.shown = false; TUT.visible = false; TUT.tick = 0; }
+  if (typeof setTutorial === 'function') setTutorial(false);
+
+  /* the furniture */
+  HUD_STATE.hintDone = false;
+  HUD_STATE.timerText = '';
+  HUD_STATE.gapText = '';
+  HUD_STATE.mapProgress = -1;
+  if (HUD_KEYS) HUD_KEYS.className = '';
+  if (HUD_ROOT) HUD_ROOT.classList.remove('finished');
+  if (SOUND) { SOUND.finished = false; SOUND.lastSplash = -9; SOUND.lastChime = -9; }
+  CAM.snap = true; CAM.at = -999;
+
+  LOOP.finished = false;
+  LOOP.sinceFinish = 0;
+  LOOP.resultsShown = false;
+  LOOP.finalTime = 0;
+  LOOP.bonus = 0;
+  LOOP.score = 0;
+  LOOP.total = 0;
+  LOOP.tricks = 0;
+  LOOP.won = false;
+  LOOP.newBest = false;
+  if (LOOP.camLook) LOOP.camLook = null;
+  LOOP.camTilt = 0;
+
+  /* everybody on the line, and the shot framed */
+  placePlayer(RACE.distance, RACE.lateral);
+  stepRen(0.0001);
+  if (PLAYER.mirror && typeof REFLECT !== 'undefined') {
+    REFLECT.sync(playerGroup, PLAYER.mirror);
+    REFLECT.update(RACE.distance, playerGroup.position.y + 0.02);
+  }
+  GAME.player.distance = RACE.distance;
+  GAME.player.speed = RACE.speed;
+  stepHud(0);
+  placeChaseCamera(1 / 60);
+  hideResults();
+  openRoads(false);
+  return true;
+}
+
+function startRun() {
+  resetRun();
+  LOOP.started = true;
+  LOOP.runs++;
+  LOOP.best = readBest();
+  if (LOOP.ui.start) LOOP.ui.start.wrap.classList.add('hidden');
+  setPaused(false);
+  return LOOP;
+}
+
+function restartRun() {
+  resetRun();
+  LOOP.started = true;
+  LOOP.runs++;
+  if (LOOP.ui.start) LOOP.ui.start.wrap.classList.add('hidden');
+  setPaused(false);
+  return LOOP;
+}
+
+function finishRun() {
+  if (!LOOP.finished) {
+    LOOP.finished = true;
+    LOOP.finalTime = RACE.t;
+    RACE.phase = 'finish';
+    LOOP.won = !(REN.distance >= FINISH_AT - 0.05);
+    LOOP.score = SCORE.total;
+    LOOP.tricks = TRICK.clean;
+    LOOP.bonus = fastBonus(LOOP.finalTime);
+    LOOP.total = LOOP.score + LOOP.bonus;
+    LOOP.sinceFinish = 0;
+    LOOP.resultsShown = false;
+    LOOP.newBest = saveBest(LOOP.finalTime);
+    if (HUD_ROOT) HUD_ROOT.classList.add('finished');
+    LOOP.camLook = playerGroup.position.clone();
+    LOOP.camLook.y += LOOP_RULES.camAimUp;
+    LOOP.camTilt = 0;
+  }
+  return LOOP;
+}
+
+/* --- the celebration shot --------------------------------------------- */
+const _loopCam = new THREE.Vector3();
+const _loopAim = new THREE.Vector3();
+
+function finishCamera(dt) {
+  const step = dt > 0 ? dt : 1 / 60;
+  /* in front of her and off her right shoulder, looking back at her face */
+  const ahead = clamp(RACE.distance + LOOP_RULES.camDist, 0, TRACK.length - 0.6);
+  const side = clamp(RACE.lateral + LOOP_RULES.camSide, -LAT_LIMIT - 2.5, LAT_LIMIT + 2.5);
+  getTrackPoint(ahead, side, _loopCam);
+  _loopCam.y += LOOP_RULES.camUp;
+  _loopAim.copy(playerGroup.position);
+  _loopAim.y += LOOP_RULES.camAimUp;
+
+  const k = 1 - Math.exp(-step / LOOP_RULES.camTau);
+  camera.position.lerp(_loopCam, k);
+  if (!LOOP.camLook) LOOP.camLook = _loopAim.clone();
+  LOOP.camLook.lerp(_loopAim, k);
+
+  camera.up.set(0, 1, 0);
+  camera.lookAt(LOOP.camLook);
+
+  const fovT = LOOP_RULES.camFov;
+  const fov = camera.fov + (fovT - camera.fov) * (1 - Math.exp(-step / 0.45));
+  if (Math.abs(camera.fov - fov) > 0.002) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+
+  LOOP.camTilt = damp(LOOP.camTilt, LOOP_RULES.camTilt, 0.45, step);
+  if (Math.abs(LOOP.camTilt) > 1e-4) camera.rotateZ(LOOP.camTilt);
+
+  camera.updateMatrixWorld(true);
+  return camera.position;
+}
+
+/* --- one frame of the loop -------------------------------------------- */
+function stepLoop(dt) {
+  const step = dt > 0 ? dt : 0;
+  if (!LOOP.started) return false;
+  if (!LOOP.finished) {
+    if (RACE.distance >= FINISH_AT) finishRun();
+    return LOOP.finished;
+  }
+  LOOP.sinceFinish += step;
+  if (!LOOP.resultsShown && LOOP.sinceFinish >= LOOP_RULES.resultsDelay) showResults();
+  return true;
+}
+
+/* --- wiring ------------------------------------------------------------ */
+if (LOOP.ui.start) {
+  const best = readBest();
+  LOOP.best = best;
+  LOOP.ui.start.best.textContent = best === null
+    ? 'No time set yet'
+    : 'Best ' + hudTime(best);
+}
+
+window.addEventListener('keydown', (e) => {
+  const key = e.code || e.key;
+  if (key === 'Enter' || key === 'NumpadEnter') {
+    if (!LOOP.started) { startRun(); if (e.preventDefault) e.preventDefault(); }
+  } else if (key === 'Escape') {
+    if (LOOP.ui.roads && LOOP.ui.roads.wrap.classList.contains('on')) { openRoads(false); return; }
+    if (LOOP.started && !LOOP.finished) setPaused(!HUD_STATE.paused);
+  }
+}, { passive: false });
+
+LOOP_READY = true;
+LOOP.best = readBest();
+resetRun();               // stage the shot behind the start card
+
+GAME.loop = LOOP;
+GAME.loopRules = LOOP_RULES;
+GAME.startRun = startRun;
+GAME.restartRun = restartRun;
+GAME.finishRun = finishRun;
+GAME.resetRun = resetRun;
+GAME.stepLoop = stepLoop;
+GAME.fastBonus = fastBonus;
+GAME.raceClock = raceClock;
+GAME.showResults = showResults;
+GAME.openRoads = openRoads;
+GAME.pickRoad = pickRoad;
+GAME.readBest = readBest;
+GAME.saveBest = saveBest;
+GAME.finishCamera = finishCamera;
+GAME.groupNumber = groupNumber;
+
+console.log(
+  '[loop] a start card on the Ride button · the clock stops at the torii · the sheet bottom left · ' +
+  'fast time ' + LOOP_RULES.fastBonusAt + ' at ' + hudTime(LOOP_RULES.fastBonusTime) + ' · ' +
+  'best ' + (LOOP.best === null ? 'not set' : hudTime(LOOP.best))
+);
+
+/* ---------------------------------------------------------------------
+   5v. LAST POLISH — thumbs, the render budget, and the corners (Part 20)
+   ------------------------------------------------------------------
+   Three small things that finish the build off:
+
+     touch ....... on a touch device only, four thumb pads — steer left and
+                   right on one side, slide and jump on the other — wired
+                   straight into the same keys the keyboard uses. On a
+                   desktop they are never built into the page at all, and
+                   the keyboard pill stays.
+     budget ...... the pixel ratio is capped, and re-capped whenever the
+                   window or the device's own ratio changes, so a 3× phone
+                   does not ask for nine times the fill rate.
+     corners ..... short screens keep the sheet and the start card inside
+                   the window instead of sliding off the bottom.
+   ------------------------------------------------------------------ */
+const QUALITY = {
+  cap: SET.pixelRatioCap,
+  dpr: function () { return Math.min(window.devicePixelRatio || 1, QUALITY.cap); },
+  apply: function () {
+    const want = QUALITY.dpr();
+    if (renderer && renderer.setPixelRatio) renderer.setPixelRatio(want);
+    QUALITY.applied = (renderer && renderer.getPixelRatio) ? renderer.getPixelRatio() : want;
+    return QUALITY.applied;
+  },
+  applied: 1
+};
+QUALITY.apply();
+window.addEventListener('resize', () => { QUALITY.apply(); });
+if (window.matchMedia) {
+  try {
+    const mq = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+    if (mq && mq.addEventListener) mq.addEventListener('change', () => { QUALITY.apply(); });
+  } catch (err) { /* older browsers just keep the first cap */ }
+}
+
+const TOUCH = {
+  isTouch: false,
+  el: null,
+  buttons: {},
+  press: function (key, on) {
+    if (!key) return false;
+    KEYS[key] = !!on;
+    if (TOUCH.buttons[key]) TOUCH.buttons[key].classList.toggle('down', !!on);
+    return KEYS[key];
+  },
+  show: function (on) {
+    TOUCH.isTouch = !!on;
+    if (document.body) document.body.classList.toggle('touch', !!on);
+    return TOUCH.isTouch;
+  }
+};
+
+function detectTouch() {
+  let touch = false;
+  try {
+    if ((navigator.maxTouchPoints || 0) > 0) touch = true;
+    else if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) touch = true;
+  } catch (err) { touch = false; }
+  TOUCH.isTouch = touch;
+  return touch;
+}
+detectTouch();
+
+(function buildTouchStyles() {
+  const st = document.createElement('style');
+  st.id = 'touch-styles';
+  st.textContent = [
+    '/* Part 20: thumb pads, and only ever on a touch screen */',
+    '#touch-controls { position: fixed; inset: 0; z-index: 23; pointer-events: none; display: none;',
+    '  font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif); }',
+    'body.touch #touch-controls { display: block; }',
+    'body.touch #hud-keys { display: none; }',
+    '.touch-btn { position: absolute; pointer-events: auto; width: 74px; height: 74px; padding: 0;',
+    '  border-radius: 50%; color: #ffffff; font-family: inherit; font-weight: 800; font-size: 13px;',
+    '  letter-spacing: .04em; background: rgba(12,30,58,.46);',
+    '  border: 1px solid rgba(180,214,255,.34); -webkit-backdrop-filter: blur(5px);',
+    '  backdrop-filter: blur(5px); box-shadow: 0 8px 22px rgba(2,8,20,.35);',
+    '  touch-action: none; -webkit-user-select: none; user-select: none;',
+    '  transition: background .08s ease, transform .08s ease; }',
+    '.touch-btn.down { background: rgba(255,217,74,.72); color: #241a06; transform: scale(.94); }',
+    '.touch-btn.glyph { font-size: 26px; line-height: 1; }',
+    '#touch-left { left: 20px; bottom: 24%; }',
+    '#touch-right { left: 106px; bottom: 24%; }',
+    '#touch-slide { right: 106px; bottom: 24%; }',
+    '#touch-jump { right: 20px; bottom: 24%; }',
+    '/* short screens: keep the cards inside the window */',
+    '@media (max-height: 560px) {',
+    '  #results { bottom: 10px; padding: 14px 16px 12px; }',
+    '  #res-head { font-size: 20px; }',
+    '  .res-row { padding: 6px 0 5px; }',
+    '  .res-row b { font-size: 18px; }',
+    '  #start-card { padding: 22px 24px 20px; }',
+    '  #start-title { font-size: 34px; }',
+    '  #start-keys { margin-bottom: 16px; }',
+    '}'
+  ].join('\n');
+  document.head.appendChild(st);
+  return st;
+})();
+
+(function buildTouchControls() {
+  const wrap = document.createElement('div');
+  wrap.id = 'touch-controls';
+  wrap.setAttribute('aria-hidden', 'true');
+  const pad = (id, key, text, glyph) => {
+    const b = document.createElement('button');
+    b.id = id;
+    b.type = 'button';
+    b.className = 'touch-btn' + (glyph ? ' glyph' : '');
+    b.textContent = text;
+    b.setAttribute('aria-label', key.replace('$', ''));
+    const down = (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      if (b.setPointerCapture && e && e.pointerId !== undefined) {
+        try { b.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+      }
+      TOUCH.press(key, true);
+    };
+    const up = (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      TOUCH.press(key, false);
+    };
+    b.addEventListener('pointerdown', down);
+    b.addEventListener('pointerup', up);
+    b.addEventListener('pointercancel', up);
+    b.addEventListener('pointerleave', up);
+    b.addEventListener('contextmenu', (e) => { if (e.preventDefault) e.preventDefault(); });
+    wrap.appendChild(b);
+    TOUCH.buttons[key] = b;
+    return b;
+  };
+  pad('touch-left', 'left', '◀', true);
+  pad('touch-right', 'right', '▶', true);
+  pad('touch-slide', 'slide', 'SLIDE', false);
+  pad('touch-jump', 'jump', 'JUMP', false);
+  document.body.appendChild(wrap);
+  TOUCH.el = wrap;
+  TOUCH.show(TOUCH.isTouch);
+  return wrap;
+})();
+
+TOUCH.detect = detectTouch();
+TOUCH.recheck = function () { return detectTouch(); };
+GAME.touch = TOUCH;
+GAME.quality = QUALITY;
+GAME.palette = P;
+
+console.log(
+  '[polish] ' + (TOUCH.isTouch ? 'touch pads on' : 'no touch screen: keyboard only') +
+  ' · pixel ratio capped at ' + QUALITY.cap + ' (drawing at ' + QUALITY.applied + '×) · ' +
+  'short screens keep the cards inside the window'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
@@ -7988,6 +8880,12 @@ function update(dt) {
   if (HUD_STATE.paused) {
     stepSound();                   // Part 19: the beds duck to nothing
     stepHud(0);
+    return;
+  }
+
+  /* Part 20: nothing moves until the Ride button does */
+  if (!LOOP.started) {
+    stepSound();
     return;
   }
 
@@ -8002,7 +8900,9 @@ function update(dt) {
   stepJuice(dt);                 // Part 19: water, dust and the wind at the edges
   stepHud(dt);                   // Part 18: the clock, the gap, the map
   stepSound();                   // Part 19: the mix, off the same frame
-  placeChaseCamera(dt);          // Part 11: the final chase rig
+  stepLoop(dt);                  // Part 20: the line, and the sheet after it
+  if (LOOP.finished) finishCamera(dt);   // Part 20: round to the celebration
+  else placeChaseCamera(dt);     // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
   sky.position.copy(camera.position);
