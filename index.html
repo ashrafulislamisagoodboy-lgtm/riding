@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 16</title>
+<title>Coastal Downhill — Part 17</title>
 <style>
   html, body {
     margin: 0;
@@ -6026,14 +6026,16 @@ function stepSlide(dt) {
 /* --- the scoring side ------------------------------------------------- */
 function fireSlideTick(wet) {
   const kmh = RACE.speed * KMH;
-  const points = Math.max(1, Math.round(
-    kmh * SLIDE_RULES.tickRate * SLIDE.amt * (1 + 0.35 * wet)
-  ));
+  const angle = slideAngleDeg();
+  const rate = scoreRate(kmh, angle, wet);        // Part 17: speed × how sideways
+  const points = Math.max(1, Math.round(rate * SLIDE_RULES.tickEvery));
   SLIDE.score += points;
   SLIDE.ticks++;
   const ev = {
     type: 'slide-tick',
     points: points,
+    angle: angle,
+    rate: rate,
     score: SLIDE.score,
     time: RACE.t,
     distance: RACE.distance,
@@ -6147,9 +6149,9 @@ const TRICK_RULES = {
   poseTau: 0.10,
   bigAir: 1.05,             // seconds of air for a "Big ..." trick
   scuffTax: 0.05,           // a sketched landing costs this much speed
-  conePoints: 90,
+  conePoints: 480,
   points: {
-    Kickflip: 120, Varial: 140, 'Big kickflip': 320, 'Big varial': 360
+    Kickflip: 100, Varial: 100, 'Big kickflip': 150, 'Big varial': 150
   }
 };
 
@@ -6192,15 +6194,6 @@ const TRICK = {
   }
 };
 
-/* --- everything she scores, in one place ------------------------------ */
-const SCORE = {
-  get slide() { return SLIDE.score; },
-  get trick() { return TRICK.score; },
-  get total() { return SLIDE.score + TRICK.score; },
-  events: [],
-  last: null
-};
-
 function jumpVy(speed) {
   return clamp(TRICK_RULES.jumpBase + speed * TRICK_RULES.jumpGain,
     TRICK_RULES.jumpMin, TRICK_RULES.jumpMax);
@@ -6219,7 +6212,6 @@ function beginFlight() {
   TRICK.takeoffVy = RACE.vy;
   TRICK.takeoffSpeed = RACE.speed;
   TRICK.jumps++;
-  setTrickToast('');
 }
 
 function finishFlight() {
@@ -6258,11 +6250,8 @@ function finishFlight() {
     };
     TRICK.last = ev;
     TRICK.events.push(ev);
-    SCORE.events.push(ev);
-    SCORE.last = ev;
     for (const fn of TRICK._land.slice()) fn(ev);
     for (const fn of TRICK._any.slice()) fn(ev);
-    setTrickToast(name, points);
   } else {
     TRICK.scuffed++;
     RACE.speed *= (1 - TRICK_RULES.scuffTax);
@@ -6283,10 +6272,7 @@ function finishFlight() {
     };
     TRICK.last = ev;
     TRICK.events.push(ev);
-    SCORE.events.push(ev);
-    SCORE.last = ev;
     for (const fn of TRICK._any.slice()) fn(ev);
-    setTrickToast('Sketchy ' + name.toLowerCase());
   }
 }
 
@@ -6309,10 +6295,7 @@ function fireOverCones(src) {
   };
   TRICK.last = ev;
   TRICK.events.push(ev);
-  SCORE.events.push(ev);
-  SCORE.last = ev;
   for (const fn of TRICK._any.slice()) fn(ev);
-  setTrickToast('Over the cones', points);
   return ev;
 }
 
@@ -6320,50 +6303,6 @@ if (OBST && OBST.onJumpOver) {
   OBST.onJumpOver((ev) => {
     if (ev.kind === 'cone-row') fireOverCones(ev);
   });
-}
-
-/* --- the name that floats up when she stomps it ----------------------- */
-const TRICK_TOAST = (function buildTrickToast() {
-  const el = document.createElement('div');
-  el.id = 'trick-toast';
-  el.style.cssText = [
-    'position:fixed', 'left:50%', 'top:27%', 'transform:translate(-50%,-50%) scale(.96)',
-    'z-index:23', 'padding:10px 22px 11px',
-    'background:rgba(9,20,38,.62)', 'border:1px solid rgba(180,214,255,.30)',
-    'border-radius:12px', 'backdrop-filter:blur(5px)',
-    'font:700 19px/1.1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
-    'letter-spacing:.02em', 'color:#f2f8ff', 'white-space:nowrap',
-    'text-shadow:0 2px 12px rgba(2,10,22,.8)',
-    'opacity:0', 'pointer-events:none', 'user-select:none',
-    'transition:opacity .18s ease, transform .18s ease'
-  ].join(';');
-  const name = document.createElement('span');
-  name.id = 'trick-toast-name';
-  const pts = document.createElement('span');
-  pts.id = 'trick-toast-points';
-  pts.style.cssText = 'margin-left:11px;font:700 14px/1 ui-monospace,monospace;color:#a9e7c9;letter-spacing:.06em';
-  el.appendChild(name);
-  el.appendChild(pts);
-  document.body.appendChild(el);
-  return { el: el, name: name, points: pts };
-})();
-
-const TOAST = { until: -1, shown: false };
-function setTrickToast(text, points) {
-  if (!TRICK_TOAST) return;
-  if (!text) {
-    TOAST.shown = false;
-    TOAST.until = -1;
-    TRICK_TOAST.el.style.opacity = '0';
-    TRICK_TOAST.el.style.transform = 'translate(-50%,-50%) scale(.96)';
-    return;
-  }
-  TRICK_TOAST.name.textContent = text;
-  TRICK_TOAST.points.textContent = points ? '+' + points : '';
-  TRICK_TOAST.el.style.opacity = '1';
-  TRICK_TOAST.el.style.transform = 'translate(-50%,-50%) scale(1)';
-  TOAST.shown = true;
-  TOAST.until = RACE.t + 1.25;
 }
 
 /* --- one frame of air ------------------------------------------------- */
@@ -6398,12 +6337,6 @@ function stepTricks(dt) {
   /* --- how much of the trick pose is on ------------------------------ */
   TRICK.amt = damp(TRICK.amt, TRICK.flying ? 1 : 0, TRICK_RULES.poseTau, step);
 
-  /* --- the name on screen -------------------------------------------- */
-  if (TOAST.shown && RACE.t > TOAST.until) {
-    TOAST.shown = false;
-    TRICK_TOAST.el.style.opacity = '0';
-    TRICK_TOAST.el.style.transform = 'translate(-50%,-50%) scale(.96)';
-  }
 }
 
 /* --- back to the state the page boots in ------------------------------ */
@@ -6418,7 +6351,6 @@ TRICK.reset = function (fresh) {
   TRICK.amt = 0;
   TRICK.jumpHeld = false;
   TRICK.last = null;
-  setTrickToast('');
   if (fresh) {
     TRICK.jumps = 0;
     TRICK.count = 0;
@@ -6429,8 +6361,6 @@ TRICK.reset = function (fresh) {
     TRICK.score = 0;
     TRICK.bestAir = 0;
     TRICK.events.length = 0;
-    SCORE.events.length = 0;
-    SCORE.last = null;
   }
 };
 
@@ -6438,7 +6368,6 @@ GAME.trick = TRICK;
 GAME.stepTricks = stepTricks;
 GAME.trickRules = TRICK_RULES;
 GAME.jumpVy = jumpVy;
-GAME.score = SCORE;
 
 console.log(
   '[tricks] J pops ' + TRICK_RULES.jumpMin.toFixed(1) + '–' + TRICK_RULES.jumpMax.toFixed(1) +
@@ -6447,6 +6376,392 @@ console.log(
   Math.round(TRICK_RULES.cleanAt * 100) + ' % of the flip · over ' + TRICK_RULES.bigAir.toFixed(2) +
   ' s of air is a Big one · a sketchy landing costs ' + Math.round(TRICK_RULES.scuffTax * 100) +
   ' % of her speed · ' + TRICK_RULES.conePoints + ' points for clearing a cone row'
+);
+
+/* ---------------------------------------------------------------------
+   5q. THE SCORING SYSTEM (Part 17)
+   ------------------------------------------------------------------
+   One sheet for everything she does down the hill.
+
+     Past Ren ...................................... 250
+     Close pass .................................... 150
+     Big kickflip / Big varial ..................... 150
+     Kickflip / Varial ............................. 100
+     Over the cones ................................ 480
+     Sliding ........ points per second by speed and how far sideways
+                      the board is, which comes out at roughly 70–360
+                      for a corner taken on the space bar
+
+   Sliding pays as it happens — every half second the tick is worked out
+   from her speed and the angle the deck is running at, so a shallow
+   lean-slide at 50 km/h trickles in and a full 55° washout at 100 km/h
+   piles up. The whole slide is then banked as one action when she
+   straightens up.
+
+   Two clean scoring actions inside five seconds arm a x2 for the next
+   one; the aiming chip lights up top right so she knows it is loaded, and
+   the action that spends it shows ×2 beside its points.
+
+   Every award throws a popup at the middle of the screen in a heavy
+   rounded face with a dark outline: white for a slide or a plain trick,
+   yellow for a big trick or a cone row, cyan for Ren or a close pass. It
+   scales in, drifts up and fades, and the score keeps the tricks landed
+   and the slides in separate columns.
+   ------------------------------------------------------------------ */
+const SCORE_RULES = {
+  pastRen: 250,
+  closePass: 150,
+  slideRate: 0.90,         // points a second per km/h at a full-angle slide
+  slideAngleBase: 0.45,    // the shallow end of the angle curve...
+  slideAngleGain: 0.55,    // ...up to a full 55° of board across her line
+  slideAngleRef: 55,       // degrees, where the curve tops out
+  slideWet: 0.15,          // a wet road pays a little better
+  comboWindow: 5.0,        // seconds between two actions to chain them
+  comboNeed: 2,            // clean actions inside the window to arm the x2
+  maxMultiplier: 2,
+  popupLife: 1.55,         // seconds on screen, matches the keyframes
+  popupStack: 52           // px between stacked popups
+};
+
+const SCORE_COLOUR = {
+  slide: '#ffffff',
+  trick: '#ffffff',
+  big: '#ffd94a',
+  cones: '#ffd94a',
+  pastRen: '#7cf2ff',
+  closePass: '#7cf2ff',
+  scuff: '#c9d3e2'
+};
+const SCORE_BUCKET = {
+  slide: 'slide', trick: 'trick', big: 'trick',
+  cones: 'overCones', pastRen: 'pastRen', closePass: 'closePass', scuff: 'trick'
+};
+
+const SCORE = {
+  banked: 0,
+  best: 0,
+  counts: { slide: 0, trick: 0, overCones: 0, pastRen: 0, closePass: 0 },
+  points: { slide: 0, trick: 0, overCones: 0, pastRen: 0, closePass: 0 },
+  armed: false,
+  streak: 0,
+  lastAt: -999,
+  bots: 0,
+  slideBase: 0,            // SLIDE.score when the slide that is running began
+  slideRunning: false,
+  mult: 1,
+  events: [],
+  popups: [],
+  last: null,
+  lastPopup: null,
+  /* the slide in progress has not been banked yet, so show it as it comes */
+  get pending() { return this.slideRunning ? Math.max(0, SLIDE.score - this.slideBase) : 0; },
+  get total() { return this.banked + this.pending; },
+  get multiplier() { return this.armed ? SCORE_RULES.maxMultiplier : 1; },
+  get slidePoints() { return this.points.slide; },
+  get trickPoints() { return this.points.trick; },
+  get tricks() { return this.counts.trick; },
+  get slides() { return this.counts.slide; }
+};
+
+/* --- how sideways is she? --------------------------------------------- */
+/* the angle the deck is running at, in degrees, straight off the pose
+   drivers so it never lags behind the visual */
+function slideAngleDeg() {
+  const yaw = Math.abs(Math.max(0.42 * RACE.slide, SLIDE_RULES.yaw * SLIDE.amt));
+  return yaw * 180 / Math.PI;
+}
+/* points per second for a slide at this speed and angle */
+function scoreRate(kmh, angleDeg, wet) {
+  const angF = SCORE_RULES.slideAngleBase +
+    SCORE_RULES.slideAngleGain * clamp(angleDeg / SCORE_RULES.slideAngleRef, 0, 1);
+  return kmh * SCORE_RULES.slideRate * angF * (1 + SCORE_RULES.slideWet * (wet ? 1 : 0));
+}
+
+/* --- the sheet itself ------------------------------------------------- */
+function scoreBucketOf(kind) {
+  return SCORE_BUCKET[kind] || 'trick';
+}
+
+function award(kind, base, meta) {
+  const info = meta || {};
+  const clean = info.clean !== false && base > 0;
+  const mult = (clean && SCORE.armed) ? SCORE_RULES.maxMultiplier : 1;
+  const points = Math.round(base * mult);
+  const bucket = scoreBucketOf(kind);
+
+  if (clean) {
+    SCORE.armed = false;
+    SCORE.banked += points;
+    SCORE.counts[bucket] = (SCORE.counts[bucket] || 0) + 1;
+    SCORE.points[bucket] = (SCORE.points[bucket] || 0) + points;
+    if (SCORE.banked > SCORE.best) SCORE.best = SCORE.banked;
+  }
+
+  const ev = {
+    type: 'score',
+    kind: kind,
+    bucket: bucket,
+    label: info.label || kind,
+    base: base,
+    multiplier: mult,
+    points: points,
+    total: SCORE.total,
+    clean: clean,
+    colour: SCORE_COLOUR[kind] || SCORE_COLOUR.trick,
+    time: RACE.t,
+    distance: RACE.distance,
+    speed: RACE.speed,
+    slideTime: info.slideTime || 0,
+    slideDistance: info.slideDistance || 0,
+    angle: info.angle || 0,
+    meta: info
+  };
+  SCORE.events.push(ev);
+  SCORE.last = ev;
+  spawnPopup(ev);
+  if (clean) chain(ev);
+  updateScoreHud();
+  return ev;
+}
+
+/* two clean actions inside the window arm the next one */
+function chain(ev) {
+  const now = RACE.t;
+  SCORE.streak = (now - SCORE.lastAt <= SCORE_RULES.comboWindow) ? SCORE.streak + 1 : 1;
+  SCORE.lastAt = now;
+  if (SCORE.streak >= SCORE_RULES.comboNeed) {
+    SCORE.armed = true;
+    SCORE.streak = 0;
+  }
+  SCORE.mult = SCORE.armed ? SCORE_RULES.maxMultiplier : 1;
+  updateScoreHud();
+  return ev;
+}
+
+/* --- the popups ------------------------------------------------------- */
+const POPUPS = { root: null, live: [] };
+
+(function buildScorePopupStyles() {
+  const st = document.createElement('style');
+  st.id = 'score-styles';
+  st.textContent = [
+    ':root { --score-font: "Baloo 2", "Nunito", "Varela Round", ui-rounded, "SF Pro Rounded", "Segoe UI Rounded", "Trebuchet MS", system-ui, sans-serif; }',
+    '#score-popups { position: fixed; left: 0; right: 0; top: 44%; height: 0; z-index: 24; pointer-events: none; }',
+    '.score-popup {',
+    '  position: absolute; left: 50%; bottom: 0;',
+    '  display: flex; align-items: baseline; gap: 12px; white-space: nowrap;',
+    '  font-family: var(--score-font); font-weight: 800;',
+    '  font-size: 46px; line-height: 1; letter-spacing: .005em; text-transform: uppercase;',
+    '  color: #fff;',
+    '  -webkit-text-stroke: 2px #0a1020;',
+    '  text-shadow: -3px -3px 0 #0a1020, 3px -3px 0 #0a1020, -3px 3px 0 #0a1020, 3px 3px 0 #0a1020,',
+    '               0 3px 0 #0a1020, 0 -3px 0 #0a1020, 3px 0 0 #0a1020, -3px 0 0 #0a1020,',
+    '               0 10px 26px rgba(4,8,18,.55);',
+    '  animation: scorePop 1.55s cubic-bezier(.22,.9,.25,1) forwards;',
+    '  will-change: transform, opacity;',
+    '}',
+    '.score-popup-pts { font-size: 34px; font-weight: 800; opacity: .96; }',
+    '.score-popup-mult { font-size: 21px; font-weight: 800; color: #ffec8a; letter-spacing: .04em; }',
+    '@keyframes scorePop {',
+    '  0%   { opacity: 0; transform: translate(-50%, 10px) scale(.50); }',
+    '  14%  { opacity: 1; transform: translate(-50%, 0) scale(1.09); }',
+    '  26%  { opacity: 1; transform: translate(-50%, -3px) scale(1); }',
+    '  64%  { opacity: 1; transform: translate(-50%, -18px) scale(1); }',
+    '  100% { opacity: 0; transform: translate(-50%, -48px) scale(.98); }',
+    '}',
+    '#score-hud { position: fixed; right: 20px; top: 18px; z-index: 21; text-align: right;',
+    '  font-family: var(--score-font); pointer-events: none; user-select: none; color: #eef6ff;',
+    '  text-shadow: 0 2px 12px rgba(4,14,30,.8); }',
+    '#score-total { font-size: 38px; font-weight: 800; line-height: 1; letter-spacing: .01em; }',
+    '#score-mult { margin-top: 4px; font-size: 12px; font-weight: 800; letter-spacing: .16em;',
+    '  text-transform: uppercase; color: #ffd94a; opacity: 0; transition: opacity .18s ease; }',
+    '#score-mult.on { opacity: 1; }',
+    '#score-split { margin-top: 7px; font-size: 11px; font-weight: 700; letter-spacing: .10em;',
+    '  text-transform: uppercase; opacity: .62; }'
+  ].join('\n');
+  document.head.appendChild(st);
+
+  const root = document.createElement('div');
+  root.id = 'score-popups';
+  document.body.appendChild(root);
+  POPUPS.root = root;
+})();
+
+function layoutPopups() {
+  for (let i = 0; i < POPUPS.live.length; i++) {
+    const rec = POPUPS.live[i];
+    if (!rec || !rec.el) continue;
+    rec.el.style.setProperty('--i', String(i));
+    rec.el.style.bottom = (i * SCORE_RULES.popupStack) + 'px';
+  }
+}
+
+function spawnPopup(ev) {
+  const rec = {
+    label: ev.label, points: ev.points, multiplier: ev.multiplier, colour: ev.colour,
+    kind: ev.kind, time: RACE.t, el: null
+  };
+  if (POPUPS.root) {
+    const el = document.createElement('div');
+    el.className = 'score-popup';
+    el.style.color = ev.colour;
+    const label = document.createElement('span');
+    label.className = 'score-popup-label';
+    label.textContent = ev.label;
+    el.appendChild(label);
+    if (ev.multiplier > 1) {
+      const m = document.createElement('span');
+      m.className = 'score-popup-mult';
+      m.textContent = '×' + ev.multiplier;
+      el.appendChild(m);
+    }
+    if (ev.points > 0) {
+      const p = document.createElement('span');
+      p.className = 'score-popup-pts';
+      p.textContent = '+' + ev.points;
+      el.appendChild(p);
+    }
+    POPUPS.root.appendChild(el);
+    rec.el = el;
+    if (el.addEventListener) {
+      el.addEventListener('animationend', () => {
+        const i = POPUPS.live.indexOf(rec);
+        if (i >= 0) POPUPS.live.splice(i, 1);
+        if (el.parentNode) el.parentNode.removeChild(el);
+        layoutPopups();
+      });
+    }
+  }
+  POPUPS.live.unshift(rec);
+  while (POPUPS.live.length > 6) {
+    const old = POPUPS.live.pop();
+    if (old && old.el && old.el.parentNode) old.el.parentNode.removeChild(old.el);
+  }
+  layoutPopups();
+  SCORE.popups.push(rec);
+  if (SCORE.popups.length > 60) SCORE.popups.shift();
+  SCORE.lastPopup = rec;
+  return rec;
+}
+
+/* --- the read-out ----------------------------------------------------- */
+const HUD = (function buildScoreHud() {
+  const wrap = document.createElement('div');
+  wrap.id = 'score-hud';
+  const total = document.createElement('div');
+  total.id = 'score-total';
+  total.textContent = '0';
+  const mult = document.createElement('div');
+  mult.id = 'score-mult';
+  const split = document.createElement('div');
+  split.id = 'score-split';
+  split.textContent = '0 tricks · 0 slides';
+  wrap.appendChild(total);
+  wrap.appendChild(mult);
+  wrap.appendChild(split);
+  document.body.appendChild(wrap);
+  return { wrap: wrap, total: total, mult: mult, split: split, armed: false, shown: 0, splitText: '' };
+})();
+
+function updateScoreHud() {
+  if (!HUD || !HUD.total) return;
+  const t = String(SCORE.total);
+  if (HUD.total.textContent !== t) {
+    HUD.total.textContent = t;
+    HUD.shown = SCORE.total;
+  }
+  if (HUD.armed !== SCORE.armed) {
+    HUD.armed = SCORE.armed;
+    HUD.mult.textContent = SCORE.armed ? '×' + SCORE_RULES.maxMultiplier + ' ready' : '';
+    HUD.mult.className = SCORE.armed ? 'on' : '';
+  }
+  const one = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  const split = one(SCORE.counts.trick, 'trick') + ' · ' + one(SCORE.counts.slide, 'slide');
+  if (HUD.split.textContent !== split) {
+    HUD.split.textContent = split;
+    HUD.splitText = split;
+  }
+}
+
+/* --- what pays, and what for ------------------------------------------ */
+TRICK.onTrick((ev) => {
+  if (ev.type === 'trick-landed') {
+    award(ev.big ? 'big' : 'trick', ev.points, {
+      label: ev.name, clean: true, airTime: ev.airTime, landing: ev.landing
+    });
+  } else if (ev.type === 'trick-scuffed') {
+    award('scuff', 0, { label: 'Sketchy', clean: false, airTime: ev.airTime, landing: ev.landing });
+  } else if (ev.type === 'over-the-cones') {
+    award('cones', ev.points, { label: ev.name, clean: true, airTime: ev.airTime });
+  }
+});
+
+SLIDE.onSlideEnd((ev) => {
+  const points = Math.max(0, SLIDE.score - SCORE.slideBase);
+  SCORE.slideBase = SLIDE.score;
+  if (points <= 0) return;
+  award('slide', points, {
+    label: 'Slide', clean: true,
+    slideTime: ev.slideTime, slideDistance: ev.slideDistance, angle: slideAngleDeg()
+  });
+});
+
+if (typeof DUEL !== 'undefined' && DUEL && DUEL.onPastRen) {
+  DUEL.onPastRen(() => award('pastRen', SCORE_RULES.pastRen, { label: 'Past Ren', clean: true }));
+}
+if (typeof TRAFFIC !== 'undefined' && TRAFFIC && TRAFFIC.onClosePass) {
+  TRAFFIC.onClosePass(() => award('closePass', SCORE_RULES.closePass, { label: 'Close pass', clean: true }));
+}
+
+/* --- one frame of bookkeeping ----------------------------------------- */
+function stepScore(dt) {
+  /* the slide in progress is not banked yet: watch it start */
+  if (SLIDE.active && !SCORE.slideRunning) {
+    SCORE.slideRunning = true;
+    SCORE.slideBase = SLIDE.score;
+  } else if (!SLIDE.active && SCORE.slideRunning) {
+    SCORE.slideRunning = false;
+  }
+  updateScoreHud();
+}
+
+SCORE.reset = function (fresh) {
+  SCORE.banked = 0;
+  SCORE.best = 0;
+  SCORE.armed = false;
+  SCORE.streak = 0;
+  SCORE.lastAt = -999;
+  SCORE.slideBase = 0;
+  SCORE.slideRunning = false;
+  SCORE.last = null;
+  SCORE.lastPopup = null;
+  SCORE.mult = 1;
+  for (const k in SCORE.counts) { SCORE.counts[k] = 0; SCORE.points[k] = 0; }
+  if (fresh) {
+    SCORE.events.length = 0;
+    SCORE.popups.length = 0;
+    if (POPUPS.root) {
+      while (POPUPS.root.firstChild) POPUPS.root.removeChild(POPUPS.root.firstChild);
+    }
+    POPUPS.live.length = 0;
+  }
+  updateScoreHud();
+};
+
+GAME.score = SCORE;
+GAME.scoreRules = SCORE_RULES;
+GAME.stepScore = stepScore;
+GAME.award = award;
+GAME.scoreRate = scoreRate;
+GAME.slideAngleDeg = slideAngleDeg;
+GAME.popups = POPUPS;
+
+console.log(
+  '[score] past Ren ' + SCORE_RULES.pastRen + ' · close pass ' + SCORE_RULES.closePass +
+  ' · big trick 150 · trick 100 · over the cones 480 · slide ' +
+  (SCORE_RULES.slideRate * 1000 | 0) / 1000 + ' pts/s per km/h at a full 55°, ' +
+  Math.round(100 * SCORE_RULES.slideAngleBase) + '–100 % by angle · two clean actions inside ' +
+  SCORE_RULES.comboWindow + ' s arm a ×' + SCORE_RULES.maxMultiplier
 );
 
 /* ---------------------------------------------------------------------
@@ -6460,6 +6775,7 @@ function update(dt) {
   stepObstacles(dt);             // Part 14: cones, barriers and the ramps
   stepSlide(dt);                 // Part 15: hold space and the back end lets go
   stepTricks(dt);                // Part 16: the pop, the flip, the catch
+  stepScore(dt);                 // Part 17: bank the slide, keep the sheet
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
