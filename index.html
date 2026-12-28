@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 17</title>
+<title>Coastal Downhill — Part 18</title>
 <style>
   html, body {
     margin: 0;
@@ -3858,22 +3858,18 @@ window.addEventListener('blur', () => { for (const k in KEYS) KEYS[k] = false; }
 /* --- the temporary speed read-out ------------------------------------- */
 let shownKmh = -1;
 const SPEED_LABEL = (function buildSpeedLabel() {
+  /* Part 18 dresses it: a huge italic number with a small unit beside it */
   const wrap = document.createElement('div');
   wrap.id = 'debug-speed';
-  wrap.style.cssText = [
-    'position:fixed', 'left:18px', 'bottom:16px', 'z-index:20',
-    'font:700 34px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
-    'color:#eef7ff', 'text-shadow:0 2px 12px rgba(4,16,34,.75)',
-    'letter-spacing:.01em', 'pointer-events:none', 'user-select:none',
-    'transition:opacity .3s'
-  ].join(';');
+  wrap.setAttribute('aria-label', 'speed');
   const big = document.createElement('span');
-  big.textContent = '0 km/h';
-  const sub = document.createElement('div');
-  sub.textContent = 'tuck ▲ · steer ◀ ▶ · space slides · J jumps';
-  sub.style.cssText = 'margin-top:6px;font:600 11px/1 ui-monospace,monospace;letter-spacing:.08em;opacity:.62;text-transform:uppercase';
+  big.id = 'speed-num';
+  big.textContent = '0';
+  const unit = document.createElement('span');
+  unit.id = 'speed-unit';
+  unit.textContent = 'km/h';
   wrap.appendChild(big);
-  wrap.appendChild(sub);
+  wrap.appendChild(unit);
   document.body.appendChild(wrap);
   return big;
 })();
@@ -4036,7 +4032,7 @@ function updateSpeedLabel() {
   const kmh = Math.round(RACE.speed * KMH);
   if (kmh !== shownKmh) {
     shownKmh = kmh;
-    SPEED_LABEL.textContent = kmh + ' km/h';
+    SPEED_LABEL.textContent = String(kmh);
   }
 }
 
@@ -6569,15 +6565,7 @@ const POPUPS = { root: null, live: [] };
     '  64%  { opacity: 1; transform: translate(-50%, -18px) scale(1); }',
     '  100% { opacity: 0; transform: translate(-50%, -48px) scale(.98); }',
     '}',
-    '#score-hud { position: fixed; right: 20px; top: 18px; z-index: 21; text-align: right;',
-    '  font-family: var(--score-font); pointer-events: none; user-select: none; color: #eef6ff;',
-    '  text-shadow: 0 2px 12px rgba(4,14,30,.8); }',
-    '#score-total { font-size: 38px; font-weight: 800; line-height: 1; letter-spacing: .01em; }',
-    '#score-mult { margin-top: 4px; font-size: 12px; font-weight: 800; letter-spacing: .16em;',
-    '  text-transform: uppercase; color: #ffd94a; opacity: 0; transition: opacity .18s ease; }',
-    '#score-mult.on { opacity: 1; }',
-    '#score-split { margin-top: 7px; font-size: 11px; font-weight: 700; letter-spacing: .10em;',
-    '  text-transform: uppercase; opacity: .62; }'
+    /* Part 18 lays the score out in the bottom right corner */
   ].join('\n');
   document.head.appendChild(st);
 
@@ -6672,7 +6660,7 @@ function updateScoreHud() {
   }
   if (HUD.armed !== SCORE.armed) {
     HUD.armed = SCORE.armed;
-    HUD.mult.textContent = SCORE.armed ? '×' + SCORE_RULES.maxMultiplier + ' ready' : '';
+    HUD.mult.textContent = SCORE.armed ? '×' + SCORE_RULES.maxMultiplier : '';
     HUD.mult.className = SCORE.armed ? 'on' : '';
   }
   const one = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
@@ -6765,9 +6753,405 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
+   5r. THE HUD — the furniture over the canvas (Part 18)
+   ------------------------------------------------------------------
+   Everything the run needs, in HTML and CSS laid over the renderer, and
+   nothing that eats a click: the whole layer is pointer-events: none
+   except the pause button in the top right corner.
+
+     top left .... the race clock in a heavy rounded face, white with a
+                   dark blue outline, and under it the gap to Ren —
+                   "Ren 5 m ahead" / "Ren 24 m behind"
+     top centre .. a dark blue translucent pill with the controls on it:
+                   ◀ ▶ steer · ▲ speed up · Space slide in corners · J jump,
+                   which fades out eight seconds into the run
+     top right ... pause, and a thin white vertical map of the course with
+                   an orange dot riding it
+     bottom left . huge italic speed, small km/h beside it
+     bottom right  the score, bold white, with a yellow ×2 in front of it
+                   whenever the multiplier is loaded
+   ------------------------------------------------------------------ */
+const HUD_RULES = {
+  keyHintTime: 8.0,          // the controls pill says its piece, then goes
+  hintFade: 0.7,
+  mapWidth: 26,
+  mapHeight: 200,
+  mapPad: 9,
+  mapSamples: 180
+};
+
+const HUD_STATE = {
+  paused: false,
+  hintDone: false,
+  timerText: '',
+  gapText: '',
+  mapProgress: -1
+};
+
+/* --- the layer -------------------------------------------------------- */
+const HUD_ROOT = (function buildHudRoot() {
+  const el = document.createElement('div');
+  el.id = 'hud-root';
+  document.body.appendChild(el);
+  return el;
+})();
+
+const HUD_STYLES = (function buildHudStyles() {
+  const st = document.createElement('style');
+  st.id = 'hud-styles';
+  st.textContent = [
+    '/* the whole layer is scenery: only the pause button takes a click */',
+    '#hud-root { position: fixed; inset: 0; z-index: 22; pointer-events: none;',
+    '  font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif);',
+    '  user-select: none; -webkit-user-select: none; }',
+    '#hud-root * { pointer-events: none; }',
+
+    '/* ---- top left: the clock and the gap ---- */',
+    '#hud-timer { position: fixed; left: 26px; top: 18px; }',
+    '#hud-timer-value { font-family: inherit; font-weight: 800; font-size: 40px; line-height: 1;',
+    '  letter-spacing: .01em; color: #ffffff; font-style: normal; font-variant-numeric: tabular-nums;',
+    '  -webkit-text-stroke: 2px #0a1e3c;',
+    '  text-shadow: -3px -3px 0 #0a1e3c, 3px -3px 0 #0a1e3c, -3px 3px 0 #0a1e3c, 3px 3px 0 #0a1e3c,',
+    '               0 3px 0 #0a1e3c, 0 -3px 0 #0a1e3c, 3px 0 0 #0a1e3c, -3px 0 0 #0a1e3c,',
+    '               0 10px 24px rgba(4,12,26,.55); }',
+    '#hud-gap { margin-top: 9px; font-family: inherit; font-weight: 700; font-size: 13px; line-height: 1;',
+    '  letter-spacing: .01em; color: #e8f2ff; opacity: .92;',
+    '  text-shadow: 0 2px 10px rgba(6,16,32,.95), 0 0 2px rgba(6,16,32,.9); }',
+
+    '/* ---- top centre: the controls pill ---- */',
+    '#hud-keys { position: fixed; left: 50%; top: 16px; transform: translateX(-50%);',
+    '  display: flex; align-items: center; gap: 16px; padding: 9px 20px 10px;',
+    '  border-radius: 999px; background: rgba(12,30,58,.55);',
+    '  border: 1px solid rgba(150,190,255,.20); backdrop-filter: blur(7px);',
+    '  -webkit-backdrop-filter: blur(7px); color: #eaf3ff;',
+    '  font-size: 12px; font-weight: 700; letter-spacing: .05em; white-space: nowrap;',
+    '  box-shadow: 0 6px 22px rgba(4,12,26,.35);',
+    '  opacity: 1; transition: opacity .7s ease; }',
+    '#hud-keys.hidden { opacity: 0; }',
+    '#hud-keys .hud-key { display: flex; align-items: center; gap: 7px; }',
+    '#hud-keys kbd { font-family: inherit; font-weight: 800; font-size: 11px; line-height: 1;',
+    '  letter-spacing: .04em; padding: 4px 7px 5px; border-radius: 7px; color: #ffffff;',
+    '  background: rgba(255,255,255,.15); border: 1px solid rgba(255,255,255,.22);',
+    '  box-shadow: inset 0 -1px 0 rgba(6,14,28,.35); }',
+    '#hud-keys .hud-key-label { opacity: .88; }',
+
+    '/* ---- top right: pause and the map ---- */',
+    '#hud-right { position: fixed; right: 22px; top: 16px; display: flex; flex-direction: column;',
+    '  align-items: center; gap: 14px; }',
+    '#pause-btn { pointer-events: auto; cursor: pointer; display: flex; align-items: center;',
+    '  justify-content: center; gap: 4px; width: 42px; height: 42px; padding: 0;',
+    '  border-radius: 12px; border: 1px solid rgba(180,214,255,.28);',
+    '  background: rgba(12,30,58,.62); backdrop-filter: blur(6px);',
+    '  -webkit-backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(4,12,26,.4);',
+    '  transition: background .15s ease, transform .12s ease; }',
+    '#pause-btn:hover { background: rgba(22,48,88,.78); }',
+    '#pause-btn:active { transform: scale(.94); }',
+    '#pause-btn .bar { display: block; width: 4px; height: 15px; border-radius: 1.5px; background: #ffffff; }',
+    '#pause-btn .tri { display: none; width: 0; height: 0; margin-left: 3px;',
+    '  border-left: 13px solid #ffffff; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }',
+    '#pause-btn.paused .bar { display: none; }',
+    '#pause-btn.paused .tri { display: block; }',
+    '#pause-btn .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden;',
+    '  clip: rect(0 0 0 0); white-space: nowrap; }',
+    '#hud-map { display: block; filter: drop-shadow(0 1px 3px rgba(4,12,26,.85)); }',
+    '#map-path { fill: none; stroke: #ffffff; stroke-width: 2; stroke-linecap: round;',
+    '  stroke-linejoin: round; opacity: .88; }',
+    '#map-finish { stroke: rgba(255,255,255,.55); stroke-width: 1.5; stroke-linecap: round; }',
+    '#map-dot { fill: #ff9b3d; stroke: rgba(8,18,34,.55); stroke-width: 1; }',
+
+    '/* ---- bottom left: the speed ---- */',
+    '#debug-speed { position: fixed; left: 26px; bottom: 18px; display: flex; align-items: baseline;',
+    '  gap: 9px; color: #ffffff; font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif);',
+    '  text-shadow: -3px -3px 0 #0a1e3c, 3px -3px 0 #0a1e3c, -3px 3px 0 #0a1e3c, 3px 3px 0 #0a1e3c,',
+    '               0 3px 0 #0a1e3c, 0 -3px 0 #0a1e3c, 3px 0 0 #0a1e3c, -3px 0 0 #0a1e3c,',
+    '               0 12px 26px rgba(4,12,26,.5); }',
+    '#speed-num { font-family: inherit; font-weight: 800; font-style: italic; font-size: 92px;',
+    '  line-height: .82; letter-spacing: -.015em; font-variant-numeric: tabular-nums; }',
+    '#speed-unit { font-family: inherit; font-weight: 800; font-style: italic; font-size: 20px;',
+    '  line-height: 1; letter-spacing: .02em; opacity: .9; }',
+
+    '/* ---- bottom right: the score ---- */',
+    '#score-hud { position: fixed; right: 26px; bottom: 18px; top: auto; text-align: right;',
+    '  display: grid; grid-template-columns: auto auto; grid-template-areas: "mult total" "split split";',
+    '  justify-content: end; align-items: end; column-gap: 9px; row-gap: 5px;',
+    '  font-family: var(--score-font, "Baloo 2", "Nunito", ui-rounded, system-ui, sans-serif); }',
+    '#score-total { grid-area: total; font-family: inherit; font-weight: 800; font-size: 44px;',
+    '  line-height: 1; letter-spacing: .01em; color: #ffffff;',
+    '  -webkit-text-stroke: 2px #0a1e3c;',
+    '  text-shadow: -3px -3px 0 #0a1e3c, 3px -3px 0 #0a1e3c, -3px 3px 0 #0a1e3c, 3px 3px 0 #0a1e3c,',
+    '               0 3px 0 #0a1e3c, 0 -3px 0 #0a1e3c, 3px 0 0 #0a1e3c, -3px 0 0 #0a1e3c,',
+    '               0 10px 24px rgba(4,12,26,.55); }',
+    '#score-mult { grid-area: mult; align-self: center; margin: 0; font-family: inherit;',
+    '  font-weight: 800; font-size: 20px; line-height: 1; letter-spacing: .04em;',
+    '  color: #ffd94a; opacity: 0; transform: scale(.9); transition: opacity .16s ease, transform .16s ease;',
+    '  text-shadow: 0 2px 10px rgba(6,16,32,.9); }',
+    '#score-mult.on { opacity: 1; transform: scale(1); }',
+    '#score-split { grid-area: split; font-family: inherit; font-weight: 700; font-size: 11px;',
+    '  line-height: 1; letter-spacing: .09em; text-transform: uppercase; color: #e8f2ff; opacity: .62;',
+    '  text-shadow: 0 2px 8px rgba(6,16,32,.9); }'
+  ].join('\n');
+  document.head.appendChild(st);
+  return st;
+})();
+
+/* --- top left: clock and gap ------------------------------------------ */
+const HUD_TIMER = (function buildTimer() {
+  const wrap = document.createElement('div');
+  wrap.id = 'hud-timer';
+  const value = document.createElement('div');
+  value.id = 'hud-timer-value';
+  value.textContent = '0:00.0';
+  const gap = document.createElement('div');
+  gap.id = 'hud-gap';
+  gap.textContent = 'Ren 5 m ahead';
+  wrap.appendChild(value);
+  wrap.appendChild(gap);
+  HUD_ROOT.appendChild(wrap);
+  return { wrap: wrap, value: value, gap: gap };
+})();
+
+/* --- top centre: the controls pill ------------------------------------ */
+const HUD_KEYS = (function buildKeyHint() {
+  const pill = document.createElement('div');
+  pill.id = 'hud-keys';
+  const items = [
+    ['◀ ▶', 'steer'],
+    ['▲', 'speed up'],
+    ['Space', 'slide in corners'],
+    ['J', 'jump']
+  ];
+  for (const [key, label] of items) {
+    const row = document.createElement('span');
+    row.className = 'hud-key';
+    const kbd = document.createElement('kbd');
+    kbd.textContent = key;
+    const text = document.createElement('span');
+    text.className = 'hud-key-label';
+    text.textContent = label;
+    row.appendChild(kbd);
+    row.appendChild(text);
+    pill.appendChild(row);
+  }
+  HUD_ROOT.appendChild(pill);
+  return pill;
+})();
+
+/* --- top right: pause and the map ------------------------------------- */
+const HUD_RIGHT = (function buildRight() {
+  const col = document.createElement('div');
+  col.id = 'hud-right';
+  const btn = document.createElement('button');
+  btn.id = 'pause-btn';
+  btn.type = 'button';
+  btn.setAttribute('aria-label', 'Pause');
+  btn.setAttribute('title', 'Pause');
+  const barA = document.createElement('span');
+  barA.className = 'bar';
+  const barB = document.createElement('span');
+  barB.className = 'bar';
+  const tri = document.createElement('span');
+  tri.className = 'tri';
+  btn.appendChild(barA);
+  btn.appendChild(barB);
+  btn.appendChild(tri);
+  btn.addEventListener('click', (e) => {
+    if (e && e.stopPropagation) e.stopPropagation();
+    if (e && e.preventDefault) e.preventDefault();
+    setPaused(!HUD_STATE.paused);
+    return false;
+  });
+  col.appendChild(btn);
+  HUD_ROOT.appendChild(col);
+  return { col: col, btn: btn };
+})();
+
+/* the course, straightened out into a vertical strip */
+const HUD_MAP = (function buildMap() {
+  const W = HUD_RULES.mapWidth, H = HUD_RULES.mapHeight, PAD = HUD_RULES.mapPad;
+  const N = HUD_RULES.mapSamples;
+  const span = Math.max(1, TRACK.length - 1);
+  const yaw0 = yawAt(0);
+  const xs = [];
+  const ys = [];
+  let lateral = 0;
+  for (let i = 0; i <= N; i++) {
+    const d = (i / N) * span;
+    lateral += Math.sin(yawAt(d) - yaw0) * (span / N);
+    xs.push(lateral);
+    ys.push(d / span);
+  }
+  /* centre the wander in the strip, so the line uses both sides of it */
+  let lo = Infinity, hi = -Infinity;
+  for (const x of xs) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
+  const mid = (lo + hi) / 2;
+  const half = Math.max(1e-4, (hi - lo) / 2);
+  const amp = (W / 2) - 3;
+  const px = (i) => (W / 2) + ((xs[i] - mid) / half) * amp;
+  const py = (i) => H - PAD - ys[i] * (H - PAD * 2);
+
+  let d = '';
+  for (let i = 0; i <= N; i++) {
+    d += (i === 0 ? 'M ' : 'L ') + px(i).toFixed(2) + ' ' + py(i).toFixed(2) + ' ';
+  }
+  d = d.trim();
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('id', 'hud-map');
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.setAttribute('width', String(W));
+  svg.setAttribute('height', String(H));
+  svg.setAttribute('aria-hidden', 'true');
+
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('id', 'map-path');
+  path.setAttribute('d', d);
+  svg.appendChild(path);
+
+  const finish = document.createElementNS(NS, 'line');
+  finish.setAttribute('id', 'map-finish');
+  finish.setAttribute('x1', '3');
+  finish.setAttribute('x2', String(W - 3));
+  finish.setAttribute('y1', String(PAD));
+  finish.setAttribute('y2', String(PAD));
+  svg.appendChild(finish);
+
+  const dot = document.createElementNS(NS, 'circle');
+  dot.setAttribute('id', 'map-dot');
+  dot.setAttribute('r', '4.2');
+  dot.setAttribute('cx', String(W / 2));
+  dot.setAttribute('cy', String(H - PAD));
+  svg.appendChild(dot);
+
+  HUD_RIGHT.col.appendChild(svg);
+
+  /* where the dot goes for a given distance down the hill */
+  function at(distance) {
+    const p = clamp((distance || 0) / span, 0, 1);
+    const f = p * N;
+    const i = Math.min(N - 1, Math.floor(f));
+    const t = f - i;
+    return {
+      x: px(i) + (px(i + 1) - px(i)) * t,
+      y: py(i) + (py(i + 1) - py(i)) * t,
+      p: p
+    };
+  }
+  at.path = d;
+  at.samples = N;
+  at.width = W;
+  at.height = H;
+  at.pad = PAD;
+  at.pointAt = (i) => ({ x: px(i), y: py(i) });
+  return at;
+})();
+
+/* --- the speed read-out and the score sheet join the layer too --------- */
+(function adoptLegacyHud() {
+  for (const id of ['debug-speed', 'score-hud']) {
+    const el = document.getElementById(id);
+    if (el && el.parentNode !== HUD_ROOT) HUD_ROOT.appendChild(el);
+  }
+})();
+
+/* --- pause ------------------------------------------------------------ */
+function setPaused(on) {
+  HUD_STATE.paused = !!on;
+  if (HUD_RIGHT && HUD_RIGHT.btn) {
+    HUD_RIGHT.btn.className = HUD_STATE.paused ? 'paused' : '';
+    HUD_RIGHT.btn.setAttribute('aria-label', HUD_STATE.paused ? 'Resume' : 'Pause');
+    HUD_RIGHT.btn.setAttribute('title', HUD_STATE.paused ? 'Resume' : 'Pause');
+  }
+  return HUD_STATE.paused;
+}
+
+/* --- the read-out ----------------------------------------------------- */
+function hudTime(t) {
+  const safe = Math.max(0, t || 0);
+  const tt = Math.floor(safe * 10 + 1e-4);       // tenths, without the float wobble
+  const m = Math.floor(tt / 600);
+  const s = Math.floor((tt % 600) / 10);
+  return m + ':' + (s < 10 ? '0' : '') + s + '.' + (tt % 10);
+}
+
+function hudGap(gap) {
+  const g = gap || 0;
+  const m = Math.round(Math.abs(g));
+  if (m < 1) return 'Ren alongside';
+  return 'Ren ' + m + ' m ' + (g > 0 ? 'ahead' : 'behind');
+}
+
+function stepHud(dt) {
+  const step = (dt > 0) ? dt : 0;
+
+  const clock = hudTime(RACE.t);
+  if (clock !== HUD_STATE.timerText) {
+    HUD_STATE.timerText = clock;
+    HUD_TIMER.value.textContent = clock;
+  }
+
+  const gapText = hudGap(typeof DUEL !== 'undefined' && DUEL ? DUEL.gap : 0);
+  if (gapText !== HUD_STATE.gapText) {
+    HUD_STATE.gapText = gapText;
+    HUD_TIMER.gap.textContent = gapText;
+  }
+
+  /* the controls pill says its piece and then gets out of the way */
+  if (!HUD_STATE.hintDone) {
+    if (RACE.t >= HUD_RULES.keyHintTime) {
+      HUD_STATE.hintDone = true;
+      HUD_KEYS.className = 'hidden';
+    }
+  }
+
+  /* the orange dot down the course */
+  const here = HUD_MAP(RACE.distance);
+  const cx = here.x.toFixed(2), cy = here.y.toFixed(2);
+  const dotEl = document.getElementById('map-dot');
+  if (dotEl && (dotEl.getAttribute('cx') !== cx || dotEl.getAttribute('cy') !== cy)) {
+    dotEl.setAttribute('cx', cx);
+    dotEl.setAttribute('cy', cy);
+  }
+  HUD_STATE.mapProgress = here.p;
+  return step;
+}
+
+GAME.hud = {
+  state: HUD_STATE,
+  rules: HUD_RULES,
+  root: HUD_ROOT,
+  timer: HUD_TIMER,
+  keys: HUD_KEYS,
+  pause: HUD_RIGHT.btn,
+  map: HUD_MAP,
+  styles: HUD_STYLES,
+  setPaused: setPaused,
+  tick: stepHud,
+  time: hudTime,
+  gapText: hudGap
+};
+GAME.stepHud = stepHud;
+GAME.setPaused = setPaused;
+
+stepHud(0);
+
+console.log(
+  '[hud] clock + Ren gap top left · controls pill top centre for ' +
+  HUD_RULES.keyHintTime.toFixed(0) + ' s · pause and a ' +
+  HUD_RULES.mapWidth + '×' + HUD_RULES.mapHeight + ' course map top right · ' +
+  'italic speed bottom left · score bottom right · only the pause button takes a click'
+);
+
+/* ---------------------------------------------------------------------
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
+  /* Part 18: the pause button in the corner stops the world, not the frame */
+  if (HUD_STATE.paused) {
+    stepHud(0);
+    return;
+  }
+
   // the race: motion, pose, then the camera that follows her
   stepRide(dt);
   stepRen(dt);                   // Part 12: the rival on the red deck
@@ -6776,6 +7160,7 @@ function update(dt) {
   stepSlide(dt);                 // Part 15: hold space and the back end lets go
   stepTricks(dt);                // Part 16: the pop, the flip, the catch
   stepScore(dt);                 // Part 17: bank the slide, keep the sheet
+  stepHud(dt);                   // Part 18: the clock, the gap, the map
   placeChaseCamera(dt);          // Part 11: the final chase rig
 
   // keep the sky dome and the sun bloom centred on the viewer
@@ -6808,6 +7193,7 @@ function update(dt) {
   }
 }
 
+GAME.update = update;             // so the tooling can drive a frame
 const clock = new THREE.Clock();
 let booted = false;
 
