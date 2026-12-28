@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 24</title>
+<title>Coastal Downhill — Part 25</title>
 <style>
   html, body {
     margin: 0;
@@ -1135,44 +1135,103 @@ function fbm2(x, y, oct) {
 /* ---------------------------------------------------------------------
    5b. PAINTERLY TEXTURES (canvas, flat colours, brushy detail)
    ------------------------------------------------------------------ */
-/* light, low-saturation grass detail — the hue comes from vertex colours */
+/* G5: the grass itself — painted, not a swatch. Base #69c93f, light
+   patches #8fdc55, shadow patches #3f9e3d, laid on in broad wedges and
+   then brushed with thousands of short strokes, so no pixel of it is a
+   flat neon green. Wrapped on both axes, so the tile is seamless. */
+const GRASS_INK = {
+  base: '#69c93f',
+  light: '#8fdc55',
+  shade: '#3f9e3d',
+  lighter: 'rgba(163,236,104,',
+  deeper: 'rgba(52,138,52,',
+  glow: 'rgba(214,255,150,'
+};
 function makeGrassTexture() {
   return canvasTexture(512, 512, (g, W, H) => {
-    g.fillStyle = '#ccd4bd';
+    g.fillStyle = GRASS_INK.base;
     g.fillRect(0, 0, W, H);
-    // big soft patches
-    for (let i = 0; i < 40; i++) {
-      const x = trackRng() * W, y = trackRng() * H, r = 40 + trackRng() * 130;
-      const grd = g.createRadialGradient(x, y, 0, x, y, r);
-      const light = trackRng() > 0.5;
-      grd.addColorStop(0, light ? 'rgba(232,238,214,.45)' : 'rgba(168,182,146,.35)');
-      grd.addColorStop(1, 'rgba(200,210,180,0)');
-      g.fillStyle = grd;
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-    }
-    // brush strokes of grass blades, wrapped so the tile is seamless
-    for (let i = 0; i < 900; i++) {
-      const x = trackRng() * W, y = trackRng() * H;
-      const len = 3 + trackRng() * 11;
-      const ang = -0.25 + trackRng() * 0.5;
-      const dark = trackRng() > 0.55;
-      g.strokeStyle = dark
-        ? 'rgba(120,140,100,' + (0.15 + trackRng() * 0.3).toFixed(2) + ')'
-        : 'rgba(238,243,214,' + (0.12 + trackRng() * 0.28).toFixed(2) + ')';
-      g.lineWidth = 1 + trackRng() * 1.8;
+
+    /* a radial patch of one green, wrapped on both axes so the tile joins */
+    const blob = (x, y, r, rgbs, a0) => {
       for (let ox = -W; ox <= W; ox += W) {
         for (let oy = -H; oy <= H; oy += H) {
-          g.beginPath();
-          g.moveTo(x + ox, y + oy);
-          g.lineTo(x + ox + Math.sin(ang) * len, y + oy - Math.cos(ang) * len);
-          g.stroke();
+          const grd = g.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+          grd.addColorStop(0, 'rgba(' + rgbs + ',' + a0.toFixed(2) + ')');
+          grd.addColorStop(0.62, 'rgba(' + rgbs + ',' + (a0 * 0.45).toFixed(2) + ')');
+          grd.addColorStop(1, 'rgba(' + rgbs + ',0)');
+          g.fillStyle = grd;
+          g.beginPath(); g.arc(x + ox, y + oy, r, 0, Math.PI * 2); g.fill();
         }
       }
+    };
+    const LIGHT = '143,220,85';       // #8fdc55
+    const SHADE = '63,158,61';        // #3f9e3d
+
+    /* 1. the broad colour patches, painted big so the ground has weather */
+    for (let i = 0; i < 18; i++) blob(trackRng() * W, trackRng() * H, 80 + trackRng() * 120, LIGHT, 0.34 + trackRng() * 0.26);
+    for (let i = 0; i < 16; i++) blob(trackRng() * W, trackRng() * H, 70 + trackRng() * 120, SHADE, 0.30 + trackRng() * 0.24);
+
+    /* brush strokes: short tapered sweeps in three greens. Drawn as nested
+       ellipses at the stroke's own rotation — no canvas transform state —
+       so the tile paints the same everywhere. */
+    const stroke = (x, y, len, wdt, ang, ink, alpha) => {
+      for (let ox = -W; ox <= W; ox += W) {
+        for (let oy = -H; oy <= H; oy += H) {
+          for (let k = 0; k < 3; k++) {
+            const f = 1 - k * 0.30;
+            g.fillStyle = 'rgba(' + ink + ',' + (alpha * (0.32 + k * 0.34)).toFixed(3) + ')';
+            g.beginPath();
+            g.ellipse(x + ox, y + oy, (len / 2) * f, (wdt / 2) * f, ang, 0, Math.PI * 2);
+            g.fill();
+          }
+        }
+      }
+    };
+    const LIGHTER = '163,236,104';
+    const DEEPER = '52,138,52';
+    const GLOW = '204,250,140';
+
+    /* 2. short, fat strokes: the brush loading up with paint */
+    for (let i = 0; i < 260; i++) {
+      const pick = trackRng();
+      const ink = pick < 0.42 ? LIGHTER : pick < 0.80 ? DEEPER : GLOW;
+      stroke(
+        trackRng() * W, trackRng() * H,
+        14 + trackRng() * 34,
+        4.0 + trackRng() * 5.0,
+        -0.5 + trackRng() * 1.0,
+        ink,
+        0.10 + trackRng() * 0.18
+      );
     }
-    // a few painterly clumps
-    for (let i = 0; i < 140; i++) {
-      const x = trackRng() * W, y = trackRng() * H, r = 2 + trackRng() * 6;
-      g.fillStyle = 'rgba(' + (100 + trackRng() * 30 | 0) + ',' + (120 + trackRng() * 30 | 0) + ',' + (90 + trackRng() * 25 | 0) + ',.13)';
+
+    /* 3. long thin sweeps, so the whole tile has a direction to it */
+    for (let i = 0; i < 90; i++) {
+      const pick = trackRng();
+      const ink = pick < 0.5 ? LIGHTER : pick < 0.86 ? DEEPER : GLOW;
+      stroke(
+        trackRng() * W, trackRng() * H,
+        80 + trackRng() * 170,
+        1.6 + trackRng() * 2.8,
+        -0.32 + trackRng() * 0.64,
+        ink,
+        0.06 + trackRng() * 0.10
+      );
+    }
+
+    /* 4. a few very soft patches over the top, to pull it all together */
+    for (let i = 0; i < 10; i++) {
+      blob(trackRng() * W, trackRng() * H, 100 + trackRng() * 150,
+        trackRng() > 0.5 ? LIGHT : SHADE, 0.08 + trackRng() * 0.10);
+    }
+
+    /* 5. and a light dapple — soft, never speckles */
+    for (let i = 0; i < 70; i++) {
+      const x = trackRng() * W, y = trackRng() * H, r = 1.2 + trackRng() * 2.2;
+      g.fillStyle = trackRng() > 0.5
+        ? 'rgba(176,240,116,' + (0.09 + trackRng() * 0.12).toFixed(2) + ')'
+        : 'rgba(56,140,54,' + (0.07 + trackRng() * 0.10).toFixed(2) + ')';
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
   });
@@ -1267,29 +1326,54 @@ function nearestRoadFrame(x, z) {
 }
 
 /* height of the landscape for a lateral offset from one road frame:
-   lat < 0 → inland hill, lat > 0 → sea shelf then slope into the water */
+   lat < 0 → the inland meadow: soft grass hills that roll between 2 and
+             12 m above the road, all broad noise, no cliff
+   lat > 0 → a narrow grass verge, then a long eased fall to a flat sand
+             edge, then the shallow sea bed                              */
+const HILL_LOW = 3;          // the inland hills never dip below this…
+const HILL_HIGH = 12;        // …and never rise above it
+const BEACH_RUN = 0.08;      // the last 8 % of the fall is the sand
+const SEA_FALL = 0.62;       // metres of drop per metre out, before easing
+
 function terrainProfileHeight(lat, s, baseY) {
+  const ground = baseY - 0.18;
+
   if (lat <= 0) {
     const d = -lat;
-    const verge = 1.15 * smoothstep(8, 26, d);
-    const slope = 30 * smoothstep(22, 320, d);
-    const ridge = 58 * smoothstep(250, 950, d);
-    const n1 = fbm2(s * 0.0045, d * 0.0045, 3) * 16 * smoothstep(12, 120, d);
-    const n2 = fbm2(s * 0.019 + 5.1, d * 0.021, 2) * 3.2 * smoothstep(6, 45, d);
-    return baseY - 0.18 + verge + slope + ridge + n1 + n2;
+    const rise = smoothstep(9, 40, d);                                  // verge → hills
+    const broad = 0.5 + 0.5 * fbm2(s * 0.0050, d * 0.0058, 3);          // ~200 m rolls
+    const mid = 0.5 + 0.5 * fbm2(s * 0.0115 + 9.4, d * 0.0125 + 1.8, 2); // ~85 m swells
+    const ripple = 0.5 + 0.5 * fbm2(s * 0.026 + 5.1, d * 0.030 + 2.7, 2); // ~38 m bumps
+    const shape = clamp(broad * 0.46 + mid * 0.32 + ripple * 0.22, 0, 1);
+    const amp = HILL_LOW + (HILL_HIGH - HILL_LOW) * smoothstep(11, 78, d);
+    return ground + rise * (0.28 + 0.72 * shape) * amp;
   }
+
   const d = lat;
-  const shelf = 14 + fbm2(s * 0.012, 3.3, 2) * 5;
+  const shelf = 8 + (fbm2(s * 0.011, 3.3, 2) * 0.5 + 0.5) * 4;         // 8–12 m verge
   if (d < shelf) {
-    return baseY - 0.18
-      + smoothstep(2, shelf, d) * 0.18
-      + fbm2(s * 0.05, d * 0.06, 2) * 0.3 * smoothstep(4, shelf, d);
+    return ground
+      + smoothstep(1.2, shelf, d) * 0.20
+      + fbm2(s * 0.05, d * 0.06, 2) * 0.16 * smoothstep(3, shelf, d);
   }
-  // grassy slope down into the sea
-  const slopeRate = 1.85 + fbm2(s * 0.008, 9.7, 2) * 0.45;
-  const bumps = fbm2(s * 0.05, d * 0.04, 2) * 1.2 * smoothstep(shelf, shelf + 30, d);
-  const h = baseY + 0.02 - (d - shelf) * slopeRate + bumps;
-  return Math.max(h, -14);
+
+  /* the fall to the water: eased at the verge and again at the sand, so
+     it reads as a long gentle slope instead of a cliff */
+  const fall = ground + 0.02;                                          // height above the sea
+  const reach = clamp(fall / SEA_FALL, 55, 460);
+  const t = clamp((d - shelf) / reach, 0, 1);
+  const crest = 1 - BEACH_RUN;
+  const e = smoothstep(0, 1, Math.min(t, crest) / crest);
+  let h = ground + 0.02 - fall * e;
+  if (t > crest) {
+    const b = (t - crest) / BEACH_RUN;                                 // across the sand
+    h = lerp(h, -0.28, b * b * (3 - 2 * b));
+  }
+  if (t >= 1) h = -0.28 - (d - shelf - reach) * 0.20;                  // the sea bed
+  // a little undulation so the slope is a meadow, not a cone
+  const swell = fbm2(s * 0.019, d * 0.028, 2) * 1.15
+    * smoothstep(0, 0.18, t) * smoothstep(0.92, 0.55, t);
+  return Math.max(h + (t < 1 ? swell : 0), -14);
 }
 
 function buildTerrain() {
@@ -1305,16 +1389,20 @@ function buildTerrain() {
   const uvs = new Float32Array(n * n * 2);
   const colors = new Float32Array(n * n * 3);
   const heights = new Float32Array(n * n);
+  const apronArr = new Float32Array(n * n);
   const indices = new Uint32Array(div * div * 6);
 
-  const grassBright = new THREE.Color(0x9bdc52);   // sunlit left hill
-  const grassLight = new THREE.Color(0xc0e988);
-  const grassMuted = new THREE.Color(0x76ab48);    // flatter right side
-  const rockCol = new THREE.Color(0x8d8578);
-  const sandCol = new THREE.Color(0xd8c79b);
-  const bedCol = new THREE.Color(0x2c6b6a);
+  /* G5: the canvas texture now carries the painted green (#69c93f with
+     #8fdc55 and #3f9e3d patches), so these tints only lift or shade it —
+     a sunlit patch, a shaded patch, the sand edge and the sea bed. */
+  const sunPatch = new THREE.Color(0xfff3c8);      // warm light on a hilltop
+  const lightPatch = new THREE.Color(0xf4ffd2);
+  const shadePatch = new THREE.Color(0xa9c98a);    // deeper green in a hollow
+  const sandCol = new THREE.Color(0xf6ecc6);
+  const wetSand = new THREE.Color(0xe0d3a8);
+  const bedCol = new THREE.Color(0x2f7fb0);
   const tint = new THREE.Color();
-  const FALLOFF2 = 22 * 22;
+  const FALLOFF2 = 38 * 38;    // wide enough to blend two legs of a hairpin
 
   for (let iz = 0; iz < n; iz++) {
     const z = oz + iz * cell;
@@ -1332,7 +1420,7 @@ function buildTerrain() {
       // blend the profiles of nearby stations so switchback legs meet in
       // a slope instead of a crease
       let sumW = 0, sumH = 0;
-      for (let j = Math.max(0, ni - 20); j <= Math.min(TRACK.count, ni + 20); j += 4) {
+      for (let j = Math.max(0, ni - 36); j <= Math.min(TRACK.count, ni + 36); j += 4) {
         const pj = TRACK.pos[j];
         const dx = x - pj.x, dz = z - pj.z;
         const d2 = dx * dx + dz * dz;
@@ -1349,30 +1437,72 @@ function buildTerrain() {
       // into the surrounding profile so the road never floats or dips through
       const corridor = nearestY - 0.2;
       const apron = 1 - smoothstep(10, 26, near.distance);
+      /* the station blend that welds the hairpins also averages away the
+         small rolls, so the rolling is added back here in world space,
+         fading in past the verge and never touching the road apron */
+      if (lat < 0) {
+        const inner = smoothstep(12, 44, -lat);
+        const roll = fbm2(x * 0.023, z * 0.023, 3) * 3.5
+                   + fbm2(x * 0.0085 + 31.7, z * 0.0085 - 12.3, 2) * 2.8;
+        h += roll * inner * (1 - apron);
+      }
       h += (corridor - h) * apron;
       heights[k] = h;
+      apronArr[k] = apron;
 
       positions[k * 3] = x;
       positions[k * 3 + 1] = h;
       positions[k * 3 + 2] = z;
-      uvs[k * 2] = x / 13;
-      uvs[k * 2 + 1] = z / 13;
+      uvs[k * 2] = x / 19;              // 19 m of ground per tile of grass
+      uvs[k * 2 + 1] = z / 19;
 
       // ---- flat, stylised vertex colours ----
-      const sideT = smoothstep(-34, 30, lat);
-      tint.copy(grassBright).lerp(grassMuted, sideT);
-      // hilltops catch more light
-      tint.lerp(grassLight, smoothstep(nearestY + 4, nearestY + 42, h) * 0.35);
-      // rocky sea cliff
-      tint.lerp(rockCol, smoothstep(nearestY - 6, nearestY - 34, h) * 0.85);
-      // beach, then sea bed
-      tint.lerp(sandCol, smoothstep(4.5, 1.2, h) * 0.8);
-      tint.lerp(bedCol, smoothstep(1.0, -2.0, h));
-      // painterly patchiness
-      const patch = 0.9 + fbm2(x * 0.02, z * 0.02, 2) * 0.17 + fbm2(x * 0.085, z * 0.085, 2) * 0.05;
-      colors[k * 3] = tint.r * patch;
-      colors[k * 3 + 1] = tint.g * patch;
-      colors[k * 3 + 2] = tint.b * patch;
+      /* broad painterly patches of light and shade, the way the grass is
+         brushed on: two scales of noise, no two hillsides alike */
+      const patch = 0.5 + 0.5 * fbm2(x * 0.0125, z * 0.0125, 3);
+      const fine = 0.5 + 0.5 * fbm2(x * 0.052 + 11.3, z * 0.052 - 7.1, 2);
+      const mixT = clamp(patch * 0.72 + fine * 0.28, 0, 1);
+      tint.copy(shadePatch).lerp(lightPatch, mixT);
+      // hilltops catch the sun, the hollows between them sit in their own shade
+      tint.lerp(sunPatch, smoothstep(nearestY + 6, nearestY + 13, h) * 0.30);
+      tint.lerp(shadePatch, smoothstep(nearestY + 1.5, nearestY - 5, h) * 0.16);
+      // the sand edge, a wetter line at the water, then the sea bed
+      tint.lerp(sandCol, smoothstep(5.2, 1.1, h));
+      tint.lerp(wetSand, smoothstep(0.5, -0.3, h) * 0.7);
+      tint.lerp(bedCol, smoothstep(-0.4, -3.5, h));
+      /* the tint carries the colour; this only lifts or dips it a little,
+         so the ground never goes blotchy or dark */
+      const lift = 0.94 + 0.12 * patch;
+      colors[k * 3] = tint.r * lift;
+      colors[k * 3 + 1] = tint.g * lift;
+      colors[k * 3 + 2] = tint.b * lift;
+    }
+  }
+
+  /* G5: relax the field away from the road. Where two legs of the
+     switchback meet the raw profile folds into a crease; two passes of a
+     small blur turn those into the slopes the hills should have. The road
+     corridor never moves, so the asphalt stays welded to its apron. */
+  {
+    const src = new Float32Array(heights);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let iz = 1; iz < n - 1; iz++) {
+        for (let ix = 1; ix < n - 1; ix++) {
+          const k = iz * n + ix;
+          if (apronArr[k] > 0.02) continue;                    // never touch the road
+          const a = k - 1, b = k + 1, c = k - n, d = k + n;
+          const w = 1 - Math.min(1, apronArr[a] + apronArr[b] + apronArr[c] + apronArr[d]);
+          const avg = (src[a] + src[b] + src[c] + src[d]) * 0.25;
+          heights[k] = lerp(src[k], avg, 0.5 * w);
+        }
+      }
+      src.set(heights);
+    }
+    for (let iz = 0; iz < n; iz++) {
+      for (let ix = 0; ix < n; ix++) {
+        const k = iz * n + ix;
+        positions[k * 3 + 1] = heights[k];
+      }
     }
   }
 
@@ -1432,8 +1562,73 @@ function buildTerrain() {
 buildTerrain();
 
 /* ---------------------------------------------------------------------
-   5d. OCEAN — large turquoise surface with slow painterly foam
+   5d. OCEAN — turquoise at the sand, deep blue out at the horizon, with
+   drifting foam lines and small sparkle streaks.
+   ------------------------------------------------------------------
+   "Near shore" is baked into a small coast field: a 256² data texture in
+   which 0 sits on the waterline and 1 is far out to sea. The shader reads
+   it, so the gradient follows the real coastline instead of a flat plane.
    ------------------------------------------------------------------ */
+const COAST = { size: 256, span: 5200, minX: 0, minZ: 0, data: null, texture: null };
+(function buildCoastField() {
+  const S = COAST.size;
+  COAST.minX = LAND.centerX - COAST.span * 0.5;
+  COAST.minZ = LAND.centerZ - COAST.span * 0.5;
+  const data = new Uint8Array(S * S * 4);
+  const half = LAND.size * 0.5 - 10;
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      const x = COAST.minX + (i + 0.5) / S * COAST.span;
+      const z = COAST.minZ + (j + 0.5) / S * COAST.span;
+      const outX = Math.max(0, Math.abs(x - LAND.centerX) - half);
+      const outZ = Math.max(0, Math.abs(z - LAND.centerZ) - half);
+      const outside = Math.hypot(outX, outZ);
+      const h = LAND.heightAt(x, z);                 // clamps to the field edge
+      /* depth past the waterline, plus the distance carried on beyond the
+         heightfield so the gradient never cuts at the field boundary */
+      let v = clamp((0.25 - h) / 170 + outside / 900, 0, 1);
+      const b = Math.round(v * 255);
+      const k = (j * S + i) * 4;
+      data[k] = b; data[k + 1] = b; data[k + 2] = b; data[k + 3] = 255;
+    }
+  }
+  /* soften the field: the depth gradient inside it is gentle, but where a
+     headland drops straight into the water it is not, and a hard step in
+     here would show up as a line out on the sea */
+  {
+    const tmp = new Float32Array(S * S);
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) tmp[j * S + i] = data[(j * S + i) * 4];
+    // the rim of the field is open sea, so the field opens out into blue
+    for (let i = 0; i < S; i++) {
+      tmp[i] = Math.max(tmp[i], 235); tmp[(S - 1) * S + i] = Math.max(tmp[(S - 1) * S + i], 235);
+      tmp[i * S] = Math.max(tmp[i * S], 235); tmp[i * S + S - 1] = Math.max(tmp[i * S + S - 1], 235);
+    }
+    const atC = (i, j) => tmp[clamp(j, 0, S - 1) * S + clamp(i, 0, S - 1)];
+    for (let pass = 0; pass < 6; pass++) {
+      for (let j = 0; j < S; j++) {
+        for (let i = 0; i < S; i++) {
+          const avg = (atC(i - 1, j) + atC(i + 1, j) + atC(i, j - 1) + atC(i, j + 1)) * 0.25;
+          tmp[j * S + i] = tmp[j * S + i] * 0.45 + avg * 0.55;
+        }
+      }
+    }
+    for (let k = 0; k < S * S; k++) {
+      const b = Math.round(tmp[k]);
+      data[k * 4] = b; data[k * 4 + 1] = b; data[k * 4 + 2] = b;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  COAST.data = data;
+  COAST.texture = tex;
+})();
+LAND.coast = COAST;
+
 (function buildOcean() {
   const foamTexture = makeFoamTexture();
   foamTexture.colorSpace = THREE.NoColorSpace;   // it is a mask, not a colour
@@ -1441,11 +1636,15 @@ buildTerrain();
   const uniforms = {
     uTime: { value: 0 },
     uFoam: { value: foamTexture },
-    uDeep: { value: new THREE.Color(0x0a6474) },
-    uShallow: { value: new THREE.Color(0x49dcc6) },
-    uFoamColor: { value: new THREE.Color(0xf4feff) },
-    uSunColor: { value: new THREE.Color(0xfff0cf) },
+    uCoast: { value: COAST.texture },
+    uCoastMin: { value: new THREE.Vector2(COAST.minX, COAST.minZ) },
+    uCoastSpan: { value: COAST.span },
+    uShore: { value: new THREE.Color(0x37c8d8) },     // G5: turquoise at the sand
+    uDeep: { value: new THREE.Color(0x1477c8) },      // …and deep blue out at sea
+    uFoamColor: { value: new THREE.Color(0xffffff) },
+    uSunColor: { value: new THREE.Color(0xfff6d8) },
     uFogColor: { value: new THREE.Color(SET.fogColor) },
+    uSkyHorizon: { value: new THREE.Color(SET.skyHorizon) },
     uFogNear: { value: SET.fogNear },
     uFogFar: { value: SET.fogFar }
   };
@@ -1461,32 +1660,52 @@ buildTerrain();
       }
     `,
     fragmentShader: /* glsl */`
-      uniform float uTime, uFogNear, uFogFar;
-      uniform vec3 uDeep, uShallow, uFoamColor, uSunColor, uFogColor;
-      uniform sampler2D uFoam;
+      uniform float uTime, uFogNear, uFogFar, uCoastSpan;
+      uniform vec3 uDeep, uShore, uFoamColor, uSunColor, uFogColor, uSkyHorizon;
+      uniform vec2 uCoastMin;
+      uniform sampler2D uFoam, uCoast;
       varying vec3 vWorld;
 
       void main() {
         vec2 w = vWorld.xz;
-        // two layers of painterly streaks drifting in different directions
-        vec2 uv1 = w * 0.0030 + vec2(uTime * 0.0034, uTime * 0.0015);
-        vec2 uv2 = w * 0.0010 + vec2(-uTime * 0.0012, uTime * 0.0020);
-        float f1 = texture2D(uFoam, uv1).r;
-        float f2 = texture2D(uFoam, uv2).r;
-        // slow broad swell bands
-        float bands = sin(w.x * 0.013 + w.y * 0.009 + uTime * 0.32) * 0.5 + 0.5;
 
-        vec3 col = mix(uDeep, uShallow, smoothstep(0.12, 0.9, f2 * 0.8 + bands * 0.25));
+        /* how far out to sea we are: 0 on the sand, 1 at the horizon */
+        vec2 cuv = (w - uCoastMin) / uCoastSpan;
+        float coast = texture2D(uCoast, clamp(cuv, 0.0, 1.0)).r;
+        float out = smoothstep(0.0, 0.62, pow(coast, 0.85));
 
-        float foam = smoothstep(0.5, 0.86, f1 * 0.74 + f2 * 0.44 + bands * 0.08);
-        col = mix(col, uFoamColor, foam * 0.9);
+        vec3 col = mix(uShore, uDeep, out);
 
-        // faint sun glitter on the crests
-        col += uSunColor * pow(max(0.0, 1.0 - abs(f1 - 0.45) * 2.4), 10.0) * 0.12;
+        /* painterly swell, two drifting layers of long soft streaks */
+        float f1 = texture2D(uFoam, w * 0.0028 + vec2(uTime * 0.0030, uTime * 0.0012)).r;
+        float f2 = texture2D(uFoam, w * 0.0011 + vec2(-uTime * 0.0011, uTime * 0.0018)).r;
+
+        /* the swell reads even in the shallow water, so the bay is never a
+           flat cyan pool: the same streaks, very gently, all the way in */
+        col *= 0.965 + 0.070 * f1;
+
+        /* foam lines drifting in towards the beach, plus the surf itself */
+        float band = sin((coast * 11.0 - uTime * 0.30) * 6.2831) * 0.5 + 0.5;
+        float lines = smoothstep(0.70, 0.995, band)
+          * smoothstep(0.012, 0.14, coast) * (0.25 + 0.75 * f1) * (0.55 + 0.45 * f2);
+        float surf = smoothstep(0.045, 0.0, coast) * 0.9;
+        float foam = clamp(lines * 0.85 + surf, 0.0, 1.0);
+        col = mix(col, uFoamColor, foam);
+
+        /* small sparkle streaks riding the swell, brightest mid-water */
+        float sparkle = pow(max(0.0, f2 * 0.92 + f1 * 0.30 - 0.66) * 3.2, 4.0);
+        col += uSunColor * sparkle * 0.55 * smoothstep(0.04, 0.22, coast);
+
+        /* G5: the far water lifts very slightly toward the haze, so the
+           horizon is soft instead of a hard line */
+        col = mix(col, uFogColor, out * 0.12);
 
         float dist = length(vWorld - cameraPosition);
         float fog = smoothstep(uFogNear, uFogFar, dist);      // G1: linear, like the scene
-        col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
+        col = mix(col, uFogColor, clamp(fog, 0.0, 1.0) * 0.88);
+        // G5: at the very horizon the water takes the sky's own horizon
+        // colour, so sea and sky meet in haze instead of in a dark line
+        col = mix(col, uSkyHorizon, smoothstep(0.55, 1.0, fog) * 0.75);
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -1552,48 +1771,59 @@ function makeRidge(opts) {
 const ridges = new THREE.Group();
 ridges.name = 'ridges';
 scene.add(ridges);
+/* G5: two soft blue silhouettes instead of a dark teal band — the near
+   ridge #6fa8c8, the far one #9cc8e2, both dissolving into the fog
+   colour at their feet, so the horizon has no hard edge anywhere. */
 ridges.add(makeRidge({
-  radius: 2250, a0: Math.PI * 0.42, a1: Math.PI * 1.75, segs: 240,
-  minH: 34, maxH: 320, seed: 11.3, top: 0x2c6763, base: 0x6b9c97
+  radius: 2150, a0: Math.PI * 0.40, a1: Math.PI * 1.78, segs: 240,
+  minH: 40, maxH: 300, seed: 11.3, top: 0x6fa8c8, base: 0xa9dcff
 }));
 ridges.add(makeRidge({
-  radius: 3150, a0: Math.PI * 0.15, a1: Math.PI * 2.0, segs: 260,
-  minH: 80, maxH: 470, seed: 47.1, top: 0x629398, base: 0xaecbc6
+  radius: 3050, a0: Math.PI * 0.12, a1: Math.PI * 2.0, segs: 260,
+  minH: 90, maxH: 430, seed: 47.1, top: 0x9cc8e2, base: 0xc6e8fb
 }));
 
-/* small islands in the sea */
+/* G5: two small islands out on the bright water. Painted like the ridges
+   — pale, hazed at the foot, no fog term — so they sit in the distance
+   instead of punching a dark hole in the horizon. */
 (function buildIslands() {
   const group = new THREE.Group();
   group.name = 'islands';
   scene.add(group);
-  const islandMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-  for (let i = 0; i < 9; i++) {
-    const geo = new THREE.ConeGeometry(1, 1, 13, 2);
+  const islandMat = new THREE.MeshBasicMaterial({
+    vertexColors: true, fog: false, side: THREE.DoubleSide
+  });
+  const cTop = new THREE.Color(0x7fb4c4);
+  const cBase = new THREE.Color(0xb9dced);
+  const cSand = new THREE.Color(0xf0e6c6);
+  const seaward = TRACK.right[40];
+  const baseAng = Math.atan2(seaward.z, seaward.x);
+  for (let i = 0; i < 2; i++) {
+    const geo = new THREE.ConeGeometry(1, 1, 12, 2);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const cTop = new THREE.Color(0x4f8c88);
-    const cBase = new THREE.Color(0xabc9c2);
-    const cSand = new THREE.Color(0xc3d0c2);
     for (let v = 0; v < pos.count; v++) {
       const px = pos.getX(v), py = pos.getY(v), pz = pos.getZ(v);
-      const n = fbm2(px * 2.6 + i * 3.1, pz * 2.6 - i * 1.7, 3);
-      pos.setXYZ(v, px * (1 + n * 0.35), py + n * 0.1, pz * (1 + n * 0.35));
+      const n = fbm2(px * 2.4 + i * 3.1, pz * 2.4 - i * 1.7, 3);
+      pos.setXYZ(v, px * (1 + n * 0.30), py + n * 0.08, pz * (1 + n * 0.30));
       const t = clamp(py + 0.5, 0, 1);
-      const col = cSand.clone().lerp(cTop, smoothstep(0.15, 0.7, t)).lerp(cBase, 0.15);
+      const col = cSand.clone().lerp(cTop, smoothstep(0.10, 0.55, t)).lerp(cBase, 0.30 * (1 - t));
       colors[v * 3] = col.r; colors[v * 3 + 1] = col.g; colors[v * 3 + 2] = col.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, islandMat);
-    // keep them out on the seaward side, in view from the start straight
-    const seaward = TRACK.right[40];
-    const ang = Math.atan2(seaward.z, seaward.x) + (trackRng() - 0.5) * 0.95;
-    const dist = 1250 + trackRng() * 1300;
-    const topH = 16 + trackRng() * 52;
-    const sy = topH + 30;
-    m.position.set(LAND.centerX + Math.cos(ang) * dist, topH - sy * 0.5, LAND.centerZ + Math.sin(ang) * dist);
-    m.rotation.y = trackRng() * Math.PI * 2;
-    m.scale.set(130 + trackRng() * 210, sy, 130 + trackRng() * 220);
+    const ang = baseAng + (i === 0 ? -0.30 : 0.34);
+    const dist = i === 0 ? 1180 : 1520;
+    const topH = i === 0 ? 34 : 46;
+    const sy = topH + 40;
+    m.position.set(
+      LAND.centerX + Math.cos(ang) * dist,
+      topH - sy * 0.5,
+      LAND.centerZ + Math.sin(ang) * dist
+    );
+    m.rotation.y = i * 1.7;
+    m.scale.set(150, sy, 190);
     group.add(m);
   }
 })();
@@ -1925,9 +2155,11 @@ scene.add(vegGroup);
   while (VEG.trees.length < VEG.treeTarget && guard < 30000) {
     guard++;
     const s = rnd() * TRACK.length;
-    const inland = rnd() < 0.76;
+    const inland = rnd() < 0.78;
+    // G5: the inland hills are the meadow now, so the planting crowds the
+    // first 60 m of them instead of spreading thinly up a slope
     const lat = inland
-      ? -(VEG_ROAD_CLEAR + 0.4 + Math.pow(rnd(), 2.1) * 280)
+      ? -(VEG_ROAD_CLEAR + 0.4 + Math.pow(rnd(), 2.5) * 260)
       : VEG_ROAD_CLEAR + 0.4 + Math.pow(rnd(), 2.0) * 38;
     getTrackPoint(s, lat, p);
     const x = p.x, z = p.z;
