@@ -1671,10 +1671,15 @@ function makeGrassTexture() {
     };
     const LIGHT = '106,191,120';      // #6abf78
     const SHADE = '63,140,85';        // #3f8c55
+    const DRY = '150,166,108';        // sun-bleached grass, never a yellow
 
-    /* 1. the broad colour patches, painted big so the ground has weather */
-    for (let i = 0; i < 18; i++) blob(trackRng() * W, trackRng() * H, 80 + trackRng() * 120, LIGHT, 0.34 + trackRng() * 0.26);
-    for (let i = 0; i < 16; i++) blob(trackRng() * W, trackRng() * H, 70 + trackRng() * 120, SHADE, 0.30 + trackRng() * 0.24);
+    /* 1. the broad colour patches, painted big so the ground has weather.
+       Part 9 adds a third family — the bleached dry patches a real meadow
+       carries between its green ones — which is what stops a whole hillside
+       reading as one flat pour of green. */
+    for (let i = 0; i < 26; i++) blob(trackRng() * W, trackRng() * H, 80 + trackRng() * 130, LIGHT, 0.30 + trackRng() * 0.26);
+    for (let i = 0; i < 24; i++) blob(trackRng() * W, trackRng() * H, 70 + trackRng() * 130, SHADE, 0.30 + trackRng() * 0.26);
+    for (let i = 0; i < 12; i++) blob(trackRng() * W, trackRng() * H, 60 + trackRng() * 110, DRY, 0.14 + trackRng() * 0.16);
 
     /* brush strokes: short tapered sweeps in three greens. Drawn as nested
        ellipses at the stroke's own rotation — no canvas transform state —
@@ -1695,32 +1700,35 @@ function makeGrassTexture() {
     const LIGHTER = '106,191,120';
     const DEEPER = '63,140,85';
     const GLOW = '150,205,150';
+    const BLEACH = '158,172,112';
 
     /* 2. short, fat strokes: the brush loading up with paint */
-    for (let i = 0; i < 260; i++) {
+    for (let i = 0; i < 420; i++) {
       const pick = trackRng();
-      const ink = pick < 0.42 ? LIGHTER : pick < 0.80 ? DEEPER : GLOW;
+      const ink = pick < 0.38 ? LIGHTER : pick < 0.74 ? DEEPER : pick < 0.92 ? GLOW : BLEACH;
       stroke(
         trackRng() * W, trackRng() * H,
-        14 + trackRng() * 34,
-        4.0 + trackRng() * 5.0,
+        14 + trackRng() * 38,
+        4.0 + trackRng() * 5.6,
         -0.5 + trackRng() * 1.0,
         ink,
-        0.10 + trackRng() * 0.18
+        0.10 + trackRng() * 0.20
       );
     }
 
-    /* 3. long thin sweeps, so the whole tile has a direction to it */
-    for (let i = 0; i < 90; i++) {
+    /* 3. long thin sweeps, so the whole tile has a direction to it — the
+       length of the brush drawn through the paint, all leaning the same way
+       as the light falls across the ground */
+    for (let i = 0; i < 150; i++) {
       const pick = trackRng();
-      const ink = pick < 0.5 ? LIGHTER : pick < 0.86 ? DEEPER : GLOW;
+      const ink = pick < 0.46 ? LIGHTER : pick < 0.82 ? DEEPER : pick < 0.94 ? GLOW : BLEACH;
       stroke(
         trackRng() * W, trackRng() * H,
-        80 + trackRng() * 170,
-        1.6 + trackRng() * 2.8,
+        80 + trackRng() * 190,
+        1.6 + trackRng() * 3.0,
         -0.32 + trackRng() * 0.64,
         ink,
-        0.06 + trackRng() * 0.10
+        0.06 + trackRng() * 0.12
       );
     }
 
@@ -1730,7 +1738,16 @@ function makeGrassTexture() {
         trackRng() > 0.5 ? LIGHT : SHADE, 0.08 + trackRng() * 0.10);
     }
 
-    /* 5. and a light dapple — soft, never speckles */
+    /* 5. soil under the paint: a sparse fleck of it, where the grass has
+       worn thin. Small and few — enough that the ground reads as earth with
+       grass on it, never as a lawn */
+    for (let i = 0; i < 90; i++) {
+      const x = trackRng() * W, y = trackRng() * H, r = 1.0 + trackRng() * 2.6;
+      g.fillStyle = 'rgba(133,116,88,' + (0.05 + trackRng() * 0.09).toFixed(2) + ')';
+      g.beginPath(); g.ellipse(x, y, r * 1.6, r, -0.4 + trackRng() * 0.8, 0, Math.PI * 2); g.fill();
+    }
+
+    /* 6. and a light dapple — soft, never speckles */
     for (let i = 0; i < 70; i++) {
       const x = trackRng() * W, y = trackRng() * H, r = 1.2 + trackRng() * 2.2;
       g.fillStyle = trackRng() > 0.5
@@ -1834,8 +1851,8 @@ function nearestRoadFrame(x, z) {
              12 m above the road, all broad noise, no cliff
    lat > 0 → a narrow grass verge, then a long eased fall to a flat sand
              edge, then the shallow sea bed                              */
-const HILL_LOW = 3;          // the inland hills never dip below this…
-const HILL_HIGH = 12;        // …and never rise above it
+const HILL_LOW = 4;          // the inland hills never dip below this…
+const HILL_HIGH = 20;        // …and never rise above it (Part 9: real hills)
 const BEACH_RUN = 0.13;      // Part 8: the last 13 % of the fall is the sand
 const SEA_FALL = 0.62;       // metres of drop per metre out, before easing
 const SEA_FALL_SLOW = 0.24;  // a wide bay: the ground reaches the sea late
@@ -1846,13 +1863,24 @@ function terrainProfileHeight(lat, s, baseY) {
 
   if (lat <= 0) {
     const d = -lat;
-    const rise = smoothstep(9, 40, d);                                  // verge → hills
+    const rise = smoothstep(7, 34, d);                                  // verge → hills
     const broad = 0.5 + 0.5 * fbm2(s * 0.0050, d * 0.0058, 3);          // ~200 m rolls
     const mid = 0.5 + 0.5 * fbm2(s * 0.0115 + 9.4, d * 0.0125 + 1.8, 2); // ~85 m swells
     const ripple = 0.5 + 0.5 * fbm2(s * 0.026 + 5.1, d * 0.030 + 2.7, 2); // ~38 m bumps
     const shape = clamp(broad * 0.46 + mid * 0.32 + ripple * 0.22, 0, 1);
     const amp = HILL_LOW + (HILL_HIGH - HILL_LOW) * smoothstep(11, 78, d);
-    return ground + rise * (0.28 + 0.72 * shape) * amp;
+    /* Part 9: a cut bank along the road. The hillside does not simply start
+       rising where the verge ends — it lifts off in the first twenty metres
+       and rolls along the run, so the left of the road is a bank of swells
+       that follow it rather than one smooth ramp into the distance. The
+       height of the bank breathes on a two-hundred-metre wavelength, which
+       is what makes it read as hills instead of a wall. */
+    const bankF = smoothstep(20, 60, d);
+    const bank = bankF * (4.0 + 4.4 * Math.sin(s * 0.0235 + 1.7)
+      + 4.0 * fbm2(s * 0.0092 + 12.9, d * 0.0055 + 3.1, 2));
+    /* and a slower swell under it, so two banks in a row are never twins */
+    const longSwell = bankF * fbm2(s * 0.0031 + 41.3, d * 0.0042 - 8.6, 3) * 5.0;
+    return ground + rise * (0.28 + 0.72 * shape) * amp + bank + longSwell;
   }
 
   const d = lat;
@@ -1865,6 +1893,12 @@ function terrainProfileHeight(lat, s, baseY) {
   if (d < shelf) {
     return ground + fbm2(s * 0.05, d * 0.06, 2) * 0.14 * smoothstep(1.0, shelf, d);
   }
+  /* Part 9: and the sea side rolls on its way down. The dips are all
+     negative, so the brow over the water can only ever drop — the coast
+     stays exactly where Part 8 put it — while the slope below it gets the
+     hollows a hillside falling to the sea should have. */
+  const dips = -Math.abs(fbm2(s * 0.0062 + 7.7, d * 0.0071 + 2.3, 2))
+    * 3.4 * smoothstep(8, 30, d) * smoothstep(120, 60, d);
 
   /* the fall to the water: eased at the verge and again at the sand, so
      it reads as a long gentle slope instead of a cliff */
@@ -1907,7 +1941,7 @@ function terrainProfileHeight(lat, s, baseY) {
   // a little undulation so the slope is a meadow, not a cone
   const swell = fbm2(s * 0.019, d * 0.028, 2) * 1.15
     * smoothstep(0, 0.18, t) * smoothstep(0.92, 0.55, t);
-  return Math.max(h + (t < 1 ? swell : 0), -14);
+  return Math.max(h + (t < 1 ? swell + dips : 0), -14);
 }
 
 function buildTerrain() {
@@ -1933,9 +1967,10 @@ function buildTerrain() {
      tone of the whole hillside. The old shade patch multiplied blue down by
      a third, which re-saturated everything the ink had just calmed; all
      three now sit close to neutral and only lift or dip. */
-  const sunPatch = new THREE.Color(0xfff6df);      // warm light on a hilltop
-  const lightPatch = new THREE.Color(0xf4f6ea);
-  const shadePatch = new THREE.Color(0xd6dcd2);    // deeper green in a hollow
+  const sunPatch = new THREE.Color(0xfff2d6);      // warm light on a hilltop
+  const lightPatch = new THREE.Color(0xe4eed6);    // Part 9: greener, less chalk
+  const shadePatch = new THREE.Color(0xbfcdb4);    // deeper green in a hollow
+  const earthCol = new THREE.Color(0x9c855f);      // the graded verge beside the road
   const stoneDry = new THREE.Color(0xd2d2b4);     // the low cliff at the top of the shore
   const stoneWet = new THREE.Color(0x5b6a62);     // and where the wash reaches it
   const bedCol = new THREE.Color(0x1a8fa6);      // the shallow water the sea ends up as
@@ -2001,9 +2036,19 @@ function buildTerrain() {
       const fine = 0.5 + 0.5 * fbm2(x * 0.052 + 11.3, z * 0.052 - 7.1, 2);
       const mixT = clamp(patch * 0.72 + fine * 0.28, 0, 1);
       tint.copy(shadePatch).lerp(lightPatch, mixT);
+      /* Part 9: the verge. The shoulder is gravel; the ground the mower and
+         the rain never reach is dirt, so a ragged band of it runs along both
+         edges of the road — widest where the wear is, gone by the time the
+         meadow starts. The edge is a noise, not a ruler line. */
+      const vergeW = 5.0 + 4.4 * (0.5 + 0.5 * fbm2(x * 0.075, z * 0.075, 2));
+      const verge = 1 - smoothstep(vergeW, vergeW + 8.0, near.distance);
+      if (verge > 0.002) {
+        tint.lerp(process.env && process.env.VERGEDBG ? new THREE.Color(0xff0000) : earthCol, verge * (0.62 + 0.26 * (fine - 0.5) * 2));
+        tint.multiplyScalar(1 - verge * 0.10);       // trodden flat, and darker for it
+      }
       // hilltops catch the sun, the hollows between them sit in their own shade
-      tint.lerp(sunPatch, smoothstep(nearestY + 6, nearestY + 13, h) * 0.30);
-      tint.lerp(shadePatch, smoothstep(nearestY + 1.5, nearestY - 5, h) * 0.16);
+      tint.lerp(sunPatch, smoothstep(nearestY + 3.5, nearestY + 12, h) * 0.46);
+      tint.lerp(shadePatch, smoothstep(nearestY + 1.0, nearestY - 6, h) * 0.26);
       /* the sand edge, a wetter line at the water, then the sea bed.
          The beach is the last stretch of the fall, so its width follows
          how high the road is here — a coast that drops 150 m has a shore
@@ -2018,7 +2063,7 @@ function buildTerrain() {
       tint.lerp(bedCol, smoothstep(-0.4, -3.5, h));
       /* the tint carries the colour; this only lifts or dips it a little,
          so the ground never goes blotchy or dark */
-      const lift = 1.12 + 0.05 * patch;
+      const lift = 1.03 + 0.05 * patch;
       colors[k * 3] = tint.r * lift;
       colors[k * 3 + 1] = tint.g * lift;
       colors[k * 3 + 2] = tint.b * lift;
@@ -2106,6 +2151,133 @@ function buildTerrain() {
   };
 }
 buildTerrain();
+
+/* ---------------------------------------------------------------------
+   5c-ter. THE VERGE — dirt where the road meets the grass
+   ---------------------------------------------------------------------
+   A painted grass tile cannot be tinted into earth: cream times green is
+   olive, and a brown vertex colour over a green texture is a muddy green.
+   So the last few metres either side of the tarmac are their own ribbon,
+   laid on the heightfield the road sits on. Its texture runs gravel at the
+   shoulder edge, scuffed earth through the middle and grass at the far
+   side, so the dirt has no hard border: it wears out into the meadow the
+   way a verge actually does. Width is per station and ragged on purpose.
+   ------------------------------------------------------------------ */
+const VERGE = { mesh: null, texture: null };
+function makeVergeTexture() {
+  return withRngSeed(0x0D17, () => canvasTexture(256, 256, (g, W, H) => {
+    const R = () => trackRng();
+    /* u runs out from the road: 0 at the shoulder, 1 out in the grass */
+    const grd = g.createLinearGradient(0, 0, W, 0);
+    grd.addColorStop(0.00, '#8b8377');   // packed gravel, the shoulder's own grey
+    grd.addColorStop(0.16, '#8a7a5f');   // dust and grit the tyres throw up
+    grd.addColorStop(0.38, '#7d6c50');   // bare earth
+    grd.addColorStop(0.62, '#6a6a44');   // earth the first grass is coming through
+    grd.addColorStop(0.82, '#5d7f4c');   // grass, thin over the dirt
+    grd.addColorStop(1.00, '#58b368');   // and the meadow, exactly the tile's base
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+    /* grit, stones and scuffs, denser towards the road */
+    for (let i = 0; i < 2600; i++) {
+      const x = Math.pow(R(), 1.5) * W;          // bias to the road edge
+      const y = R() * H;
+      const v = 60 + R() * 110;
+      g.fillStyle = `rgba(${Math.round(v * 1.02)},${Math.round(v * 0.94)},${Math.round(v * 0.80)},${(0.10 + R() * 0.35).toFixed(2)})`;
+      g.fillRect(x, y, 1 + R() * 2.6, 1 + R() * 2.2);
+    }
+    /* two long scuffs, the way a verge is worn along its length */
+    for (let i = 0; i < 9; i++) {
+      const x = Math.pow(R(), 1.3) * W * 0.55;
+      g.strokeStyle = `rgba(96,84,64,${(0.10 + R() * 0.18).toFixed(2)})`;
+      g.lineWidth = 1 + R() * 2.4;
+      g.beginPath();
+      g.moveTo(x, 0);
+      for (let y = 0; y <= H; y += 16) g.lineTo(x + Math.sin(y * 0.05 + i) * 3.2, y);
+      g.stroke();
+    }
+    /* blades creeping in over the dirt on the meadow side */
+    for (let i = 0; i < 900; i++) {
+      const x = W * (0.45 + Math.pow(R(), 0.7) * 0.55);
+      const y = R() * H;
+      g.strokeStyle = `rgba(${70 + R() * 60},${120 + R() * 60},${60 + R() * 40},${(0.10 + R() * 0.28).toFixed(2)})`;
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + (R() - 0.5) * 3, y - 2 - R() * 4);
+      g.stroke();
+    }
+  }));
+}
+
+(function buildVerge() {
+  const texture = makeVergeTexture();
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  const material = new THREE.MeshStandardMaterial({
+    map: texture,
+    vertexColors: true,
+    roughness: 0.98,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2
+  });
+  const inner = ROAD_HALF_WIDTH + SHOULDER_WIDTH - 0.05;   // just under the shoulder edge
+  const LIFT = 0.05;
+  const STRIDE = 4;                                        // metres between stations
+  const group = new THREE.Group();
+  group.name = 'verge';
+  const pos = [], col = [], uv = [], idx = [];
+  const p = new THREE.Vector3();
+  const push = (x, y, z, u, v, tint) => {
+    pos.push(x, y, z);
+    col.push(tint, tint, tint);
+    uv.push(u, v);
+  };
+  for (const side of [-1, 1]) {
+    const base = pos.length / 3;
+    let ring = 0;
+    for (let d = 0; d <= TRACK.length; d += STRIDE) {
+      /* the width breathes along the road, and the sea side is narrower
+         because there the ground is already falling away */
+      const wob = 0.5 + 0.5 * fbm2(d * 0.011 + (side > 0 ? 7.1 : 21.3), 3.7, 2);
+      const wide = side > 0 ? 3.4 + 4.6 * wob : 5.2 + 5.4 * wob;
+      const lat0 = side * inner;
+      const lat1 = side * (inner + wide);
+      const x0 = new THREE.Vector3(), x1 = new THREE.Vector3();
+      getTrackPoint(d, lat0, x0);
+      getTrackPoint(d, lat1, x1);
+      const y0 = LAND.heightAt(x0.x, x0.z) + LIFT;
+      const y1 = LAND.heightAt(x1.x, x1.z) + LIFT;
+      /* a little light and shade along the verge, never a flat strip */
+      const shade = 0.94 + 0.10 * (0.5 + 0.5 * fbm2(d * 0.06 + 3.3, 1.9, 2));
+      push(x0.x, y0, x0.z, side > 0 ? 0 : 1, d / 7, shade);
+      push(x1.x, y1, x1.z, side > 0 ? 1 : 0, d / 7, shade);
+      if (ring > 0) {
+        const a = base + (ring - 1) * 2, b = a + 1, c = a + 2, e = a + 3;
+        if (side > 0) idx.push(a, c, b, b, c, e);
+        else idx.push(a, b, c, b, e, c);
+      }
+      ring++;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = 'verge';
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  group.add(mesh);
+  scene.add(group);
+  VERGE.mesh = mesh;
+  VERGE.texture = texture;
+  LAND.verge = mesh;
+  LAND.vergeTexture = texture;
+})();
 
 /* ---------------------------------------------------------------------
    5d. OCEAN — turquoise at the sand, deep blue out at the horizon, with
