@@ -270,6 +270,62 @@ the one place the water between her and the camera is in shot: her inverted
 figure is on it, head down, arms out, with the pole beside her and the trees
 behind.
 
+## The coast and the sea
+
+Part 8 is the coast and nothing else: the water, the shoreline under it, and the
+land on the far side of it. The road, the rider, the HUD, the chase rig, the sky
+and the puddles are all as Part 7 left them.
+
+**The water** is a shader, and what it reads is a baked field. One 512² texture
+covers the whole landscape and carries two distances, measured once over the
+heightfield with a two-pass chamfer transform: red is how far out to sea a texel
+is on a six-kilometre ramp, green the same distance on a hundred-and-thirty-metre
+one. Because both are *real distances to the waterline*, the shallows hug every
+headland and bend into every inlet instead of running parallel to the road.
+
+The colour is four stops on that red ramp — `#7fe6dd` over the sand, `#22ccd6`
+at the shore, `#1096bd` through the middle of the bay, `#0a5c93` out in the deep
+— and the last thirty metres off the beach lift towards sand again, because water
+that shallow is sand seen through a hand's depth of sea. Foam is three things at
+once: a collar of white where the water meets the land, breaking bands parallel
+to the beach driven by `sin(sea * 26 - t * 0.42)` so they roll in, and a foam
+texture that cuts each band into segments of its own length. Sparkle is two
+stretched samples of the same texture, so a glint is a dash a few metres long
+rather than a dot. The shore break fades out by half a kilometre: past that a
+band is a scan line, which is exactly what this part is here to remove.
+
+**The shoreline** is a low cliff with a stone rim. The profile drops away fast
+just past the verge — the sea side has a two-to-four-metre shoulder now, where it
+used to have eight to twelve, because a flat verge is enough to hide the whole
+bay from a camera two metres above the road — then eases onto a shallow apron
+that runs out to the wash. The bottom tenth of that drop is painted stone: pale
+where the sun gets at it, dark and wet where the wash reaches it, so every
+coastal slope wears a rim a few metres tall and the water has an edge to meet.
+
+**The far side** is four ridge layers and five islands. The ridges are curtains
+2.25, 3.05, 4.05 and 5.3 km out, each paler and hazier than the one in front
+(`#44789f` at the crest of the nearest, `#9cc4e4` on the furthest), painted with
+`fog: false` because they carry their own haze in their vertex colours. The
+islands are low cones 1.5–3 km out, hazed towards the fog colour by 21–38 %, and
+they sit **ahead and to the right** of the run rather than square out to sea: the
+camera looks down the road, and an island ninety degrees to the right is an
+island nobody ever sees.
+
+| | |
+| --- | --- |
+| field | 512², two ramps: 6 km depth, 130 m surf |
+| water | `#7fe6dd` → `#22ccd6` → `#1096bd` → `#0a5c93`, sand fringe at the shore |
+| shore | 2–4.4 m verge, bluff to a stone shelf 5 m up, a 100 m apron to the wash |
+| ridges | 4 layers, 2.25 / 3.05 / 4.05 / 5.3 km, haze 0 → 24 % at the crest |
+| islands | 5, 1.5–3 km, 58–92 m, haze 21–38 % |
+
+`screens/part8_8s.png` is the 8 s frame. The water fills the right of it in the
+turquoise the brief asked for, with the surf lines running in and the sparkle on
+the swell; the five pale islands stand in it; the layered blue range runs across
+the whole horizon behind the trees; and there is no grey rectangle lying on the
+sea and no dark band along the top of the hills, because both were the old
+backdrop and the old ridge were replaced rather than recoloured.
+
 ## The camera
 
 Part 3 of 20 is camera framing only — no model was touched. The chase rig came
@@ -321,6 +377,10 @@ g4check   86 checks   the sky: one four-stop ramp and nothing else up there, the
                      painted tile's crown, underside and empty border read
                      back pixel by pixel, the 41 quads and their arcs, and the
                      delivered 8 s still measured as a picture
+g5check   56 checks   the coast: a 512² field of two real distances to the
+                     waterline, the four water stops and the sand under the
+                     shallows, four ridge layers getting paler with distance,
+                     and five islands standing where the camera looks
 s6check   48 checks   the reflection: three live mirrors on the nearest
                      stretches, the plane on the ribbon, the ripple and the
                      Fresnel, her own inverted figure inside the portrait
