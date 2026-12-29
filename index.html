@@ -3372,8 +3372,8 @@ const WET = {
   group: null,
   meshes: [],             // one ribbon per wet stretch
   plates: [],             // the same ribbons, under the name the harness reads
-  reflectors: [],         // empty until the reflection part
-  reflections: false,
+  reflectors: [],         // the live mirrors, three of them
+  reflections: true,
   liveUnderPlayer: false,
   maskAt: null,
   isWetAt: null,
@@ -3519,21 +3519,76 @@ WET.wetnessAt = function (distance, lateral) {
   return m > 0.12 ? Math.min(1, 0.35 + m * 0.75) : 0;
 };
 
-/* --- 3. the wash: darker wet asphalt, and nothing else ----------------- */
-const wetUniforms = {
-  uTime: { value: 0 },
-  uWetBase: { value: new THREE.Color(0x0c1116) },   // water in the voids: darker than dry tarmac
-  uSheen: { value: new THREE.Color(0x74808f) },     // the sky-grey a shallow film gives back
-  uSheenLo: { value: 0.20 },                        // how much grey even looking straight down
-  uSheenHi: { value: 0.62 },                        // ...and how much more at the horizon
-  uFogColor: { value: new THREE.Color(SET.fogColor) },
-  uFogNear: { value: SET.fogNear },
-  uFogFar: { value: SET.fogFar },
-  uOpacity: { value: WET_SHAPE.depth },
+/* --- 3. the shape, once, for every material that needs it ------------- *
+ * The wash and the mirrors have to agree about where the water is, to the
+ * millimetre: they are the same puddle drawn twice. So the field lives in one
+ * chunk of GLSL that both compile in, and it is the same arithmetic as
+ * WET.maskAt() on the CPU — same constants, same noise, same order. */
+const WET_SHAPE_GLSL = /* glsl */`
+  uniform vec4 uShapeA;   // widen, base, amp, melt
+  uniform vec4 uShapeB;   // ragA, ragB, island, side
+  uniform vec4 uShapeC;   // islandLo, islandHi, drift, sway
+
+  float wHash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float wNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = wHash(i);
+    float b = wHash(i + vec2(1.0, 0.0));
+    float c = wHash(i + vec2(0.0, 1.0));
+    float d = wHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+  /* the water at one point of the carriageway, 0 – 1, plus the meniscus */
+  float wetEdge(vec2 track, out float rim) {
+    float station = track.x;
+    float lat = track.y;
+    float widen = wNoise(vec2(station * uShapeA.x, 4.7));
+    float halfW = 3.8 * (uShapeA.y + uShapeA.z * widen);
+    float sway = (wNoise(vec2(station * uShapeC.z, 9.1)) - 0.5) * 2.0 * uShapeC.w;
+    float rag = (wNoise(vec2(station * uShapeB.x, lat * 0.9)) - 0.5) * 0.95 +
+                (wNoise(vec2(station * uShapeB.y, lat * 0.3)) - 0.5) * 0.80;
+    float d = abs(lat - sway) + rag - halfW;
+    float m = 1.0 - smoothstep(-uShapeA.w, uShapeA.w, d);
+    float island = wNoise(vec2(station * uShapeB.z + 11.3, lat * 0.35 + 3.1));
+    m *= smoothstep(uShapeC.x, uShapeC.y, island);
+    m *= smoothstep(0.0, uShapeB.w, 3.8 - abs(lat));
+    rim = exp(-pow(d / 0.26, 2.0));
+    return m;
+  }
+`;
+
+/* --- 4. the wash: what a distant puddle is made of --------------------- *
+ * No mirror reaches out here, so the puddle hands back the sky it would see:
+ * the same ramp the sky dome uses, by the reflected view ray, with a little
+ * cloud mottling over it. That is the "matching sky reflection material" —
+ * the far water is the near water's sky, without the geometry. */
+const wetShapeUniforms = () => ({
   uShapeA: { value: new THREE.Vector4(WET_SHAPE.widen, WET_SHAPE.base, WET_SHAPE.amp, WET_SHAPE.melt) },
   uShapeB: { value: new THREE.Vector4(WET_SHAPE.ragA, WET_SHAPE.ragB, WET_SHAPE.island, WET_SHAPE.side) },
   uShapeC: { value: new THREE.Vector4(WET_SHAPE.islandLo, WET_SHAPE.islandHi, WET_SHAPE.drift, WET_SHAPE.sway) }
-};
+});
+
+const wetUniforms = Object.assign({
+  uTime: { value: 0 },
+  uWetBase: { value: new THREE.Color(0x0c1116) },   // water in the voids: darker than dry tarmac
+  uSheen: { value: new THREE.Color(0x74808f) },     // the grey a shallow film gives back
+  uSheenLo: { value: 0.20 },                        // how much of it even looking straight down
+  uSheenHi: { value: 0.62 },                        // ...and how much more at the horizon
+  uSkyMix: { value: 0.82 },                         // how much of that grey is sky, not paint
+  uSkyTop: { value: new THREE.Color(SET.skyTop) },
+  uSkyMid: { value: new THREE.Color(SET.skyMid) },
+  uSkyHorizon: { value: new THREE.Color(SET.skyHorizon) },
+  uCloud: { value: new THREE.Color(0xf4fbff) },
+  uFogColor: { value: new THREE.Color(SET.fogColor) },
+  uFogNear: { value: SET.fogNear },
+  uFogFar: { value: SET.fogFar },
+  uOpacity: { value: WET_SHAPE.depth }
+}, wetShapeUniforms());
 WET.uniforms = wetUniforms;
 
 const wetMaterial = new THREE.ShaderMaterial({
@@ -3559,85 +3614,43 @@ const wetMaterial = new THREE.ShaderMaterial({
     }
   `,
   fragmentShader: /* glsl */`
-    uniform float uTime, uFogNear, uFogFar, uOpacity, uSheenLo, uSheenHi;
-    uniform vec3 uWetBase, uSheen, uFogColor;
-    uniform vec4 uShapeA;      // widen, base, amp, melt
-    uniform vec4 uShapeB;      // ragA, ragB, island, side
-    uniform vec4 uShapeC;      // islandLo, islandHi, drift, sway
+    uniform float uTime, uFogNear, uFogFar, uOpacity, uSheenLo, uSheenHi, uSkyMix;
+    uniform vec3 uWetBase, uSheen, uSkyTop, uSkyMid, uSkyHorizon, uCloud, uFogColor;
     varying vec2 vUv;
     varying vec2 vTrack;
     varying vec3 vWorld;
+    ${WET_SHAPE_GLSL}
 
-    float hash21(vec2 p) {
-      p = fract(p * vec2(123.34, 456.21));
-      p += dot(p, p + 45.32);
-      return fract(p.x * p.y);
-    }
-    float vnoise(vec2 p) {
-      vec2 i = floor(p), f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      float a = hash21(i);
-      float b = hash21(i + vec2(1.0, 0.0));
-      float c = hash21(i + vec2(0.0, 1.0));
-      float d = hash21(i + vec2(1.0, 1.0));
-      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-    }
-    float fbmOct(vec2 p, int oct) {
-      float s = 0.0, a = 0.5;
-      for (int i = 0; i < 4; i++) {
-        if (i >= oct) break;
-        s += a * vnoise(p); p *= 2.05; a *= 0.5;
-      }
-      return s;
-    }
     void main() {
-      /* --- the shape, in track space -------------------------------- *
-       * A band whose half-width wanders with the station, frayed by two
-       * octaves of noise and punched through with dry islands. The same
-       * arithmetic, on the same station and offset, runs in WET.maskAt(),
-       * which is what the coverage number is measured with. */
-      float station = vTrack.x;
-      float lat = vTrack.y;
-      float widen = vnoise(vec2(station * uShapeA.x, 4.7));
-      float halfW = 3.8 * (uShapeA.y + uShapeA.z * widen);
-      float sway = (vnoise(vec2(station * uShapeC.z, 9.1)) - 0.5) * 2.0 * uShapeC.w;
-      float rag = (vnoise(vec2(station * uShapeB.x, lat * 0.9)) - 0.5) * 0.95 +
-                  (vnoise(vec2(station * uShapeB.y, lat * 0.3)) - 0.5) * 0.80;
-      float dEdge = abs(lat - sway) + rag - halfW;            // 0 exactly at the waterline
-      float m = 1.0 - smoothstep(-uShapeA.w, uShapeA.w, dEdge);
-      /* the meniscus: a thin film at the shoreline that gives the sky back
-         brightest of all, which is what draws a puddle's edge */
-      float rim = exp(-pow(dEdge / 0.26, 2.0)) * 0.34;
-
-      float island = vnoise(vec2(station * uShapeB.z + 11.3, lat * 0.35 + 3.1));
-      m *= smoothstep(uShapeC.x, uShapeC.y, island);
-
-      /* the wash thins out at the tarmac's edge, never a cut line */
-      float edge = smoothstep(0.0, uShapeB.w, 3.8 - abs(lat));
+      float rim;
+      float m = wetEdge(vTrack, rim);
       float ends = smoothstep(0.0, 0.035, min(vUv.y, 1.0 - vUv.y));
-      float alpha = uOpacity * m * edge * ends;
+      float alpha = uOpacity * m * ends;
       if (alpha < 0.012) discard;
 
-      /* --- darker, cooler asphalt: the water fills the voids --------- */
       vec3 V = normalize(cameraPosition - vWorld);
-      vec3 N = vec3(0.0, 1.0, 0.0);
-      float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-      /* a wet surface is a mirror of the sky at a grazing angle and a dark
-         hole looking straight down — never a bright blue. The thinner the
-         film (the outer edge of a tongue) the more sky it gives back. */
-      /* and the film is not even: a metre or two of mottling, so the water
-         has veins in it rather than reading as a flat wash */
-      float mott = vnoise(vec2(station * 0.55, lat * 1.4)) - 0.5;
-      float gloss = clamp(uSheenLo + uSheenHi * fres + rim + mott * 0.22, 0.0, 1.0) * (0.55 + 0.45 * m);
-      vec3 col = mix(uWetBase, uSheen, gloss);
+      float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.2);
+      /* Part 6: the same Fresnel curve the mirror plates use, so a far
+         puddle and a near one hand over at the same brightness */
+      float R = uSheenLo * 0.8 + (1.0 - uSheenLo * 0.8) * fres;
 
-      /* the middle of a puddle stands deeper than its shoreline: it goes
-         darker, and the bright waterline is left to frame it */
-      col *= 1.0 - 0.34 * smoothstep(0.35, 1.0, m);
+      /* the sky this water would give back: the reflected ray up the ramp */
+      vec3 R = vec3(-V.x, V.y, -V.z);
+      vec3 sky = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.34, R.y));
+      sky = mix(sky, uSkyTop, smoothstep(0.28, 0.92, R.y));
+      float cl = wNoise(vec2(R.x * 3.1 + uTime * 0.004, R.z * 3.1)) *
+                 wNoise(vec2(R.x * 1.7 - 2.3, R.z * 1.7 + 1.1));
+      sky = mix(sky, uCloud, smoothstep(0.16, 0.52, cl) * 0.60);
+      vec3 sheen = mix(uSheen, sky * 1.12, uSkyMix);
 
-      /* a slow ripple so the wash is never a flat fill */
-      float rip = vnoise(vec2(vWorld.z * 1.7 + uTime * 0.5, vWorld.x * 2.4 - uTime * 0.3));
-      col *= 0.93 + 0.13 * rip;
+      /* the film is not even: a metre or two of mottling */
+      float mott = wNoise(vec2(vTrack.x * 0.55, vTrack.y * 1.4)) - 0.5;
+      float gloss = clamp(R + rim * 0.30 + mott * 0.16, 0.0, 1.0) * (0.82 + 0.18 * m);
+      vec3 col = mix(uWetBase, sheen, gloss);
+
+      /* the middle of a puddle stands deeper than its shoreline — but a
+         sight line that is already grazing must not be dimmed by it */
+      col *= 1.0 - 0.26 * smoothstep(0.35, 1.0, m) * (1.0 - R * 0.55);
 
       float fog = smoothstep(uFogNear, uFogFar, distance(cameraPosition, vWorld));
       col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
@@ -3649,6 +3662,7 @@ const wetMaterial = new THREE.ShaderMaterial({
   `
 });
 WET.material = wetMaterial;
+WET.shapeGLSL = WET_SHAPE_GLSL;
 
 /* --- 4. one ribbon per stretch ---------------------------------------- *
  * No 14 m plates this time: a plate's own UV fade met the next plate's and
@@ -3739,21 +3753,323 @@ WET.reflectors = PUDDLE.reflectors;
   PUDDLE.rowStep = ROW;
 })();
 
-/* --- 5. per frame: no mirrors to move yet ----------------------------- */
-WET.update = function (distance) {
-  /* the reflection part hangs its mirrors on these ribbons; until then the
-     only per-frame work is keeping the far ones out of the draw list */
-  for (let i = 0; i < PUDDLE.plates.length; i++) {
-    const p = PUDDLE.plates[i];
-    p.mesh.visible = p.end > distance - PUDDLE.nearRange && p.start < distance + PUDDLE.nearRange;
+/* --- 5. the mirrors: the nearest puddles show the world ----------------- *
+ * A planar reflection, done properly: for the stretch the player is on (and
+ * the two nearest beyond it) the scene is re-rendered from a camera mirrored
+ * about that stretch's own plane into a texture, with the oblique near plane
+ * from Lengyel's paper so nothing under the road leaks in. The water samples
+ * that texture projectively, wobbles the sample a few millimetres for the
+ * ripple, tints it, and stays transparent enough that the asphalt and the
+ * centre line read through it.
+ *
+ * Three mirrors, not thirty-two: every live mirror is a whole extra render of
+ * the hill. The rest of the water is the sky-reflection wash above, which is
+ * what a puddle that far away resolves to anyway.
+ */
+const MIRROR = {
+  count: 3,
+  res: 384,
+  clipBias: 0.0035,
+  mirrors: [],
+  opacity: 0.58,        // 42 % of the asphalt and the paint survive under the water
+  reflMix: 0.92,
+  tint: 0.24,           // how far the reflection is pushed towards water blue
+  gain: 1.12,           // the reflection is seen through the water, so it comes back a touch dimmer
+  every: 2,             // each plate refreshes every other frame: at most two
+                        // passes a frame, and the water keeps last frame's
+                        // reflection for a sixtieth of a second
+  frame: 0
+};
+WET.mirror = MIRROR;
+
+const mirrorUniformsCommon = Object.assign({
+  uTime: { value: 0 },
+  uWetBase: { value: new THREE.Color(0x0c1116) },
+  uTint: { value: new THREE.Color(0x8ea8c2) },
+  uOpacity: { value: MIRROR.opacity },
+  uReflMix: { value: MIRROR.reflMix },
+  uTintMix: { value: MIRROR.tint },
+  uGain: { value: MIRROR.gain },
+  uFogColor: { value: new THREE.Color(SET.fogColor) },
+  uFogNear: { value: SET.fogNear },
+  uFogFar: { value: SET.fogFar },
+  uSpan: { value: new THREE.Vector2(0, 1) },
+  tDiffuse: { value: null },
+  textureMatrix: { value: new THREE.Matrix4() }
+}, wetShapeUniforms());
+
+const mirrorVertexShader = /* glsl */`
+  uniform mat4 textureMatrix;
+  attribute vec2 aTrack;
+  varying vec4 vProj;
+  varying vec2 vTrack;
+  varying vec3 vWorld;
+  void main() {
+    vTrack = aTrack;
+    vWorld = position;                       // the ribbons are built in world space
+    vProj = textureMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
-  WET.liveUnderPlayer = false;
-  return 0;
+`;
+
+const mirrorFragmentShader = /* glsl */`
+  uniform sampler2D tDiffuse;
+  uniform float uTime, uOpacity, uReflMix, uTintMix, uGain, uFogNear, uFogFar;
+  uniform vec3 uWetBase, uTint, uFogColor;
+  uniform vec2 uSpan;                        // the stretch this mirror covers
+  varying vec4 vProj;
+  varying vec2 vTrack;
+  varying vec3 vWorld;
+  ${WET_SHAPE_GLSL}
+
+  void main() {
+    float rim;
+    float m = wetEdge(vTrack, rim);
+    /* the ends of the stretch, so the water fades in and out of the tarmac */
+    float ends = smoothstep(0.0, 1.4, min(vTrack.x - uSpan.x, uSpan.y - vTrack.x));
+    float alpha = uOpacity * m * ends;
+    if (alpha < 0.012) discard;
+
+    /* --- the ripple: a few millimetres of surface, enough to break the
+       reflection up without turning it into a fairground mirror --------- */
+    float r1 = sin(vWorld.z * 2.6 + uTime * 1.35) + sin(vWorld.x * 3.4 - uTime * 0.9);
+    float r2 = wNoise(vec2(vWorld.x * 1.6 + uTime * 0.05, vWorld.z * 2.1 - uTime * 0.07)) - 0.5;
+    float r3 = wNoise(vec2(vWorld.z * 5.5 - uTime * 0.11, vWorld.x * 4.7 + uTime * 0.08)) - 0.5;
+    vec2 wob = vec2(r1 * 0.0032 + r2 * 0.0060 + r3 * 0.0028,
+                    (r1 * 0.7 + r2 * 1.4 + r3 * 0.9) * 0.0032);
+
+    vec2 uv = vProj.xy / vProj.w + wob;
+    vec3 refl = texture2D(tDiffuse, uv).rgb;
+    /* the surface is not still either: the crests catch the sky and the
+       troughs throw it back, so the reflection breaks into a shimmer */
+    float shim = wNoise(vec2(vWorld.x * 2.3 + uTime * 0.33, vWorld.z * 3.1 - uTime * 0.47));
+    refl *= 0.84 + 0.32 * shim;
+
+    /* --- through the water: dimmer, and pushed a little towards blue ---- */
+    vec3 tinted = mix(refl, refl * uTint * 1.45, uTintMix) * uGain;
+
+    /* --- and the body: water only gives the world back at a slant ------
+       looking straight down you see the tarmac through it (Fresnel, n=1.33),
+       and the further up the road the water sits the flatter the sight line
+       and the brighter the reflection gets ------------------------------ */
+    vec3 V = normalize(cameraPosition - vWorld);
+    float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 3.2);
+    float R = 0.16 + 0.84 * fres;
+    vec3 col = mix(uWetBase, tinted, clamp(R + rim * 0.30, 0.0, 1.0) * uReflMix);
+    col *= 0.90 + 0.16 * rim;                // the meniscus catches the light
+
+    float fog = smoothstep(uFogNear, uFogFar, distance(cameraPosition, vWorld));
+    col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
+
+    gl_FragColor = vec4(col, alpha);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/* --- the mirror pass, after three's own Reflector --------------------- *
+ * Same construction — mirror the camera about the plane, flip the up vector,
+ * bias-projection texture matrix, Lengyel's oblique near plane — but with the
+ * plane handed in rather than read off a mesh's local +Z, because these
+ * ribbons are built in world space and have no local frame of their own. */
+const _mPlane = new THREE.Plane();
+const _mNormal = new THREE.Vector3();
+const _mView = new THREE.Vector3();
+const _mTarget = new THREE.Vector3();
+const _mLook = new THREE.Vector3();
+const _mQ = new THREE.Vector4();
+const _mClip = new THREE.Vector4();
+const _mRot = new THREE.Matrix4();
+
+function renderMirrorPass(mir, renderer, scene, camera) {
+  const planePoint = mir.planePoint, normal = mir.planeNormal;
+  const camPos = camera.getWorldPosition(new THREE.Vector3());
+  _mView.subVectors(planePoint, camPos);
+  if (_mView.dot(normal) > 0) return;          // the camera is under the water
+
+  _mView.reflect(normal).negate().add(planePoint);
+  _mRot.extractRotation(camera.matrixWorld);
+  _mLook.set(0, 0, -1).applyMatrix4(_mRot).add(camPos);
+  _mTarget.subVectors(planePoint, _mLook).reflect(normal).negate().add(planePoint);
+
+  const vcam = mir.camera;
+  vcam.position.copy(_mView);
+  vcam.up.set(0, 1, 0).applyMatrix4(_mRot).reflect(normal);
+  vcam.lookAt(_mTarget);
+  vcam.far = camera.far;
+  vcam.updateMatrixWorld();
+  vcam.projectionMatrix.copy(camera.projectionMatrix);
+
+  mir.textureMatrix.set(
+    0.5, 0.0, 0.0, 0.5,
+    0.0, 0.5, 0.0, 0.5,
+    0.0, 0.0, 0.5, 0.5,
+    0.0, 0.0, 0.0, 1.0
+  );
+  mir.textureMatrix.multiply(vcam.projectionMatrix);
+  mir.textureMatrix.multiply(vcam.matrixWorldInverse);
+
+  /* the oblique clip, so the half of the hill under the road is not in it */
+  _mNormal.copy(normal);
+  _mPlane.setFromNormalAndCoplanarPoint(_mNormal, planePoint);
+  _mPlane.applyMatrix4(vcam.matrixWorldInverse);
+  _mClip.set(_mPlane.normal.x, _mPlane.normal.y, _mPlane.normal.z, _mPlane.constant);
+  const pm = vcam.projectionMatrix;
+  _mQ.x = (Math.sign(_mClip.x) + pm.elements[8]) / pm.elements[0];
+  _mQ.y = (Math.sign(_mClip.y) + pm.elements[9]) / pm.elements[5];
+  _mQ.z = -1.0;
+  _mQ.w = (1.0 + pm.elements[10]) / pm.elements[14];
+  _mClip.multiplyScalar(2.0 / _mClip.dot(_mQ));
+  pm.elements[2] = _mClip.x;
+  pm.elements[6] = _mClip.y;
+  pm.elements[10] = _mClip.z + 1.0 - MIRROR.clipBias;
+  pm.elements[14] = _mClip.w;
+
+  /* hide every mirror and the wash while the mirror draws itself, or the
+     water ends up reflected in the water */
+  const wasMirrors = MIRROR.mirrors.map((m) => m.mesh.visible);
+  const washWas = WET.group ? WET.group.visible : false;
+  for (const m of MIRROR.mirrors) m.mesh.visible = false;
+  if (WET.group) WET.group.visible = false;
+
+  const prevTarget = renderer.getRenderTarget();
+  const prevShadow = renderer.shadowMap.autoUpdate;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.setRenderTarget(mir.target);
+  renderer.state.buffers.depth.setMask(true);
+  renderer.clear();
+  renderer.render(scene, vcam);
+  renderer.setRenderTarget(prevTarget);
+  renderer.shadowMap.autoUpdate = prevShadow;
+
+  for (let i = 0; i < MIRROR.mirrors.length; i++) MIRROR.mirrors[i].mesh.visible = wasMirrors[i];
+  if (WET.group) WET.group.visible = washWas;
+}
+
+(function buildMirrors() {
+  for (let i = 0; i < MIRROR.count; i++) {
+    const target = new THREE.WebGLRenderTarget(MIRROR.res, MIRROR.res, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true
+    });
+    const uniforms = THREE.UniformsUtils.clone(mirrorUniformsCommon);
+    uniforms.tDiffuse.value = target.texture;
+    const material = new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -6,
+      polygonOffsetUnits: -12,
+      vertexShader: mirrorVertexShader,
+      fragmentShader: mirrorFragmentShader
+    });
+    const mesh = new THREE.Mesh(PUDDLE.geometry, material);
+    mesh.name = 'puddle-mirror-' + i;
+    mesh.matrixAutoUpdate = false;
+    mesh.visible = false;
+    mesh.renderOrder = 3;
+    mesh.frustumCulled = false;
+
+    const mir = {
+      index: i,
+      mesh,
+      material,
+      uniforms,
+      target,
+      camera: new THREE.PerspectiveCamera(),
+      textureMatrix: new THREE.Matrix4(),
+      planePoint: new THREE.Vector3(),
+      planeNormal: new THREE.Vector3(0, 1, 0),
+      plate: null,
+      live: false,
+      fresh: false
+    };
+    mesh.userData.mirror = mir;
+
+    /* the pass runs when three reaches the mesh in the main render */
+    mesh.onBeforeRender = function (renderer, scene2, camera) {
+      if (!mir.live) return;
+      mir.uniforms.textureMatrix.value.copy(mir.textureMatrix);
+      /* a plate that has just come up under her is drawn at once; after that
+         the three of them take it in turns, so the frame costs two passes at
+         most instead of three */
+      if (!mir.fresh && MIRROR.every > 1 && (MIRROR.frame + mir.index) % MIRROR.every !== 0) return;
+      mir.fresh = false;
+      renderMirrorPass(mir, renderer, scene2, camera);
+      mir.uniforms.textureMatrix.value.copy(mir.textureMatrix);
+    };
+
+    scene.add(mesh);
+    MIRROR.mirrors.push(mir);
+  }
+  WET.reflectors = MIRROR.mirrors.map((m) => m.mesh);
+  PUDDLE.reflectors = WET.reflectors;
+})();
+
+/* --- 6. per frame: which stretches are mirrors this frame -------------- */
+const _mirMid = new THREE.Vector3();
+const _mirTan = new THREE.Vector3();
+const _mirUp = new THREE.Vector3(0, 1, 0);
+
+WET.update = function (distance) {
+  const plates = PUDDLE.plates;
+  const near = [];
+  for (let i = 0; i < plates.length; i++) {
+    const p = plates[i];
+    if (p.end < distance - PUDDLE.nearRange) continue;
+    if (p.start > distance + PUDDLE.nearRange) break;
+    near.push(p);
+  }
+  near.sort((a, b) => Math.abs(a.centre - distance) - Math.abs(b.centre - distance));
+  const winners = near.slice(0, MIRROR.count);
+
+  for (const p of plates) {
+    const live = winners.indexOf(p) !== -1;
+    if (p.live !== live) {
+      p.live = live;
+      p.mesh.visible = !live;                 // the mirror draws this one
+    } else {
+      p.mesh.visible = !live && p.end > distance - PUDDLE.nearRange && p.start < distance + PUDDLE.nearRange;
+    }
+  }
+
+  for (let i = 0; i < MIRROR.mirrors.length; i++) {
+    const mir = MIRROR.mirrors[i];
+    const p = winners[i];
+    if (!p) {
+      mir.live = false;
+      mir.mesh.visible = false;
+      mir.plate = null;
+      continue;
+    }
+    if (mir.plate !== p) {
+      mir.plate = p;
+      mir.mesh.geometry = p.mesh.geometry;
+      getTrackPoint(p.centre, 0, _mirMid);
+      getTrackTangent(p.centre, _mirTan);
+      mir.planePoint.set(_mirMid.x, _mirMid.y + PUDDLE.lift, _mirMid.z);
+      /* the road's own normal: world up, less the slope along the tangent */
+      mir.planeNormal.copy(_mirUp).addScaledVector(_mirTan, -_mirTan.dot(_mirUp)).normalize();
+      mir.uniforms.uSpan.value.set(p.start, p.end);
+      mir.mesh.visible = true;
+      mir.live = true;
+      mir.fresh = true;                        // and it draws itself this frame
+    }
+  }
+
+  const under = winners.find((p) => distance >= p.start && distance <= p.end);
+  WET.liveUnderPlayer = !!under;
+  return MIRROR.mirrors.filter((m) => m.live).length;
 };
 WET.update(0);
 
 WET.tick = function (time) {
   if (WET.uniforms) WET.uniforms.uTime.value = time;
+  for (const m of MIRROR.mirrors) m.uniforms.uTime.value = time;
+  MIRROR.frame = (MIRROR.frame + 1) % 4096;
 };
 
 /* --- 6. coverage, measured on the carriageway itself ------------------ */
@@ -3782,118 +4098,6 @@ console.log(
   (WET.coverageFrac300 * 100).toFixed(1) + ' % over the first 300 m)'
 );
 
-/* --- the live mirror shader -------------------------------------------
-   Part 5 of 20 is the shape of the water, not its face: nothing reflects in
-   a puddle yet, so this shader is defined and left unattached. It is the
-   addon's rendered scene tinted into the water, and it is what the
-   reflection part will hang back on these same ribbons.
-   ------------------------------------------------------------------ */
-const puddleShader = {
-  name: 'PuddleReflector',
-  uniforms: {
-    color: { value: null },
-    tDiffuse: { value: null },
-    textureMatrix: { value: null },
-    uTime: { value: 0 },
-    uBlue: { value: new THREE.Color(0x46708c) },     // the mirror's own tint, for the reflection part
-    uSky: { value: new THREE.Color(SET.skyMid) },
-    uCloud: { value: new THREE.Color(0xf6fcff) },
-    uSun: { value: new THREE.Color(SET.skySun) },
-    uSunDir: { value: SET.sunDirection.clone() },
-    uFogColor: { value: new THREE.Color(SET.fogColor) },
-    uFogNear: { value: SET.fogNear },
-    uFogFar: { value: SET.fogFar },
-    uOpacity: { value: 1.0 }
-  },
-  vertexShader: /* glsl */`
-    uniform mat4 textureMatrix;
-    varying vec4 vReflect;
-    varying vec2 vUv;
-    varying vec3 vWorld;
-    void main() {
-      vUv = uv;
-      vec4 wp = modelMatrix * vec4(position, 1.0);
-      vWorld = wp.xyz;
-      vReflect = textureMatrix * vec4(position, 1.0);
-      gl_Position = projectionMatrix * viewMatrix * wp;
-    }
-  `,
-  fragmentShader: /* glsl */`
-    uniform sampler2D tDiffuse;
-    uniform float uTime, uFogNear, uFogFar, uOpacity, uSheenLo, uSheenHi;
-    uniform vec3 uBlue, uSky, uCloud, uSun, uSunDir, uFogColor;
-    varying vec4 vReflect;
-    varying vec2 vUv;
-    varying vec3 vWorld;
-
-    float hash21(vec2 p) {
-      p = fract(p * vec2(123.34, 456.21));
-      p += dot(p, p + 45.32);
-      return fract(p.x * p.y);
-    }
-    float vnoise(vec2 p) {
-      vec2 i = floor(p), f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      float a = hash21(i);
-      float b = hash21(i + vec2(1.0, 0.0));
-      float c = hash21(i + vec2(0.0, 1.0));
-      float d = hash21(i + vec2(1.0, 1.0));
-      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-    }
-    float fbm3(vec2 p) {
-      float s = 0.0, a = 0.5;
-      for (int i = 0; i < 3; i++) { s += a * vnoise(p); p *= 2.07; a *= 0.5; }
-      return s;
-    }
-
-    void main() {
-      /* --- the ripple: the sample point wobbles, the water moves ----- */
-      vec2 wob = vec2(
-        sin(vWorld.z * 1.6 + uTime * 1.3) * 0.0015 + (vnoise(vWorld.xz * 1.4 + uTime * 0.25) - 0.5) * 0.0024,
-        cos(vWorld.x * 1.4 - uTime * 1.0) * 0.0015 + (vnoise(vWorld.xz * 1.1 - uTime * 0.2) - 0.5) * 0.0024
-      );
-      vec4 proj = vReflect;
-      proj.xy += wob * proj.w;
-      vec3 refl = texture2DProj(tDiffuse, proj).rgb;
-
-      /* --- the water is blue: the reflection rides inside that blue -- */
-      float lum = dot(refl, vec3(0.299, 0.587, 0.114));
-      vec3 col = mix(refl, uBlue, 0.44);
-      col += uBlue * (0.06 + 0.16 * (1.0 - clamp(lum * 2.0, 0.0, 1.0)));
-      col = max(col, uBlue * 0.80);
-
-      /* --- a little painted cumulus so a near puddle still reads wet -- */
-      float cl = fbm3((vWorld.xz + vec2(uTime * 0.6, 0.0)) * 0.035);
-      col = mix(col, uCloud, smoothstep(0.62, 0.86, cl) * 0.18);
-
-      /* --- thin white ripple streaks --------------------------------- */
-      float bands = vnoise(vec2(vWorld.z * 0.9, vWorld.x * 2.7) + vec2(uTime * 0.08, 0.0));
-      float rings = smoothstep(0.55, 1.0, sin(vWorld.z * 0.95 - uTime * 0.85 + vWorld.x * 0.4) * 0.5 + 0.5);
-      col += vec3(0.94, 0.98, 1.0) * smoothstep(0.60, 0.95, bands) * rings * 0.26;
-
-      /* a breath of sun on the crest */
-      col += uSun * pow(clamp(fbm3(vWorld.xz * 0.7 + uTime * 0.1), 0.0, 1.0), 6.0) * 0.35;
-
-      /* --- soft edges: UV fade, broken up with noise ----------------- */
-      float nEdge = fbm3(vWorld.xz * 0.16);
-      float nFine = fbm3(vWorld.xz * 0.7 + 9.0);
-      float ragged = (nEdge - 0.5) * 0.8 + (nFine - 0.5) * 0.3;
-      float alongFade = smoothstep(0.0, 0.12, min(vUv.y, 1.0 - vUv.y) + ragged * 0.09);
-      float sideFade = smoothstep(0.0, 0.09, min(vUv.x, 1.0 - vUv.x) + ragged * 0.10);
-      float alpha = uOpacity * alongFade * sideFade;
-      if (alpha < 0.02) discard;
-
-      float fog = smoothstep(uFogNear, uFogFar, distance(cameraPosition, vWorld));
-      col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
-
-      gl_FragColor = vec4(col, alpha);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }
-  `
-};
-
-WET.mirrorShader = puddleShader;   // unattached, for the reflection part
 
 /* --- 4. mirrored copy rig for the player (Part 8) -------------------
    Children live in world coordinates; the whole group is flipped about
@@ -3903,7 +4107,9 @@ WET.mirrorShader = puddleShader;   // unattached, for the reflection part
 const REFLECT = {
   group: new THREE.Group(),
   planeY: 0,
-  enabled: true,
+  /* the painted copies are retired: Part 6 put a real planar reflection in
+     the water, and a painted clone would only fight it */
+  enabled: false,
   strength: 0.55,
   _mats: new Map(),
   setPlane(y) {

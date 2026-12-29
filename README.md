@@ -132,10 +132,9 @@ texels square: at 18 m down the hill, every stone was stretched 2:1.
 
 ## The wet road
 
-Part 5 of 20 is the shape of the water, and nothing else: at this stage a puddle
-is a dark wash of wet asphalt over the dry road, with no reflection in it yet.
-The reflection is the next part's job, and the mirror shader is still in the page
-waiting for it — `WET.mirrorShader`, defined and attached to nothing.
+Part 5 of 20 is the shape of the water before anything is reflected in it: a
+puddle here is a dark wash of wet asphalt over the dry road. Part 6 puts the
+world back inside it — see *The reflection* below.
 
 The plan alternates from the line — 32 m of water, 33 m of tarmac, twenty-nine
 puddles down the hill — so the drop-in reads wet, dry, wet, dry. Inside a
@@ -164,9 +163,57 @@ against `#f6c420` on dry tarmac, still yellow, still there. It is laid 32 mm ove
 the asphalt — over the 20 mm paint, so the line is never occluded — on one ribbon
 per stretch that follows the spline at its own stations and never sinks into it.
 
-Measured on the 8 s still (`screens/part5_8s.png`): the wet road is luma 41
-against 23 for the dry, and carries *less* blue cast than the dry tarmac (49 %
-against 61 %) — the wash adds no colour of its own.
+Measured on the 8 s still of that part (`screens/part5_8s.png`): the wet road was
+luma 41 against 23 for the dry, and carried *less* blue cast than the dry tarmac
+(49 % against 61 %) — a wash that added no colour of its own. Part 6 changes that
+on purpose: the water now carries the sky it stands under.
+
+## The reflection
+
+Part 6 is a real planar reflection. The three stretches nearest her each own a
+384 × 384 render target, a mirror camera and a plate that shares the puddle
+ribbon's geometry; as the main render reaches a plate, the scene is drawn again
+from under the water — the mirror camera reflected about the plate's plane, with
+an oblique near clip so the hill beneath the road cannot leak into the buffer —
+and the water samples that buffer through a projection matrix of its own. Nothing
+is painted on: the sky, the clouds, the trees, the guard posts, the poles and
+their wires and the rider are all in the buffer because they are all in the
+scene, and the same pass draws all of them.
+
+The sample point is pushed around by three metres of ripple before it is read,
+and the buffer's brightness is broken up by a fourth; the return is tinted a
+little towards water blue, dimmed, and mixed over the wet asphalt by a Fresnel
+term — 0.16 looking straight down, 1.0 at a grazing angle, `n = 1.33` with the
+exponent relaxed to 3.2 so a still frame reads. So the water at her feet is dark
+tarmac with the sky in it, and the water twenty metres up the road is a sheet of
+sky with the poles standing in it upside down. The film stays 58 % opaque: the
+centre line and the grain of the asphalt still show through.
+
+Cost is bounded three ways. Only the nearest three stretches get a mirror at all
+— the other twenty-six keep a sky material that uses the *same* Fresnel curve, so
+the hand-over between a live plate and a painted one is invisible. Each plate
+refreshes every other frame, so a frame pays for at most two extra passes, and a
+plate that has just come up under her is drawn at once. Painted mirror copies
+from the earlier rig (`REFLECT`) are retired — they would only fight the real
+one.
+
+| | |
+| --- | --- |
+| mirrors | 3 of 29 stretches, 384² each, 3.5 mm clip bias off the plane |
+| plane | the ribbon's own centre, `PUDDLE.lift` over the tarmac, normal 0.993 up |
+| ripple | ±6 px at 1280 across, from two sines and two octaves of noise |
+| tint | `#8ea8c2` at 24 %, gain 1.12, opacity 0.58 |
+| passes a frame | at most 2 (`MIRROR.every = 2`), never more than 3 buffers |
+
+`screens/part6_8s.png` is the 8 s frame from the game's chase lens: the puddle
+ahead of her carries the pole's cross-arm and its wires upside down, the tree
+canopy off the left verge, and the sky. The chase lens sits high enough that her
+*own* mirror image falls just under the bottom edge of the frame — that is where
+a mirror on the ground puts it — so `screens/part6_reflections.png` is the same
+frame from a lens standing on the wet road 7.5 m up it and looking back, which is
+the one place the water between her and the camera is in shot: her inverted
+figure is on it, head down, arms out, with the pole beside her and the trees
+behind.
 
 ## The camera
 
@@ -212,12 +259,16 @@ s2check   62 checks   palette, lights, shadows, fog, the inks
 s3check   25 checks   the rig, the dolly, the measured height, Ren in frame
 s4check   29 checks   the asphalt's pixels, the worn paint, the gravel, the
                      road's width and markings projected through the camera
-s5check   42 checks   the wet patches: 36.8 % coverage, long ragged shapes,
-                     dark-not-blue water, the line through it, both measured
-                     on the live field and on the rendered 8 s frame
+s5check   43 checks   the wet patches: 36.8 % coverage, long ragged shapes,
+                     the line through it, both measured on the live field and
+                     on the rendered 8 s frame — plus the Part 6 hand-over
+s6check   48 checks   the reflection: three live mirrors on the nearest
+                     stretches, the plane on the ribbon, the ripple and the
+                     Fresnel, her own inverted figure inside the portrait
+                     frame, and both stills measured as pictures
 wetcheck  28 checks   the wet road's interface and geometry: the plan, the
                      field the spray reads, one ribbon per stretch on its
-                     own spline, nothing reflecting yet
+                     own spline, the live mirrors taking the wash's place
 ```
 
 plus the part suites from earlier work (`gfx`, `g2`–`g8`, `car`, `ren`, `hud`,
