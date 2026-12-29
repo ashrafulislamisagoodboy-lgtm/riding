@@ -37,6 +37,21 @@ screenshots of the same URL are the same picture:
 | `&hud=0` | hide the HUD as well |
 | `&assets=0` | skip the asset fetch |
 
+Those URLs are the browser's half of it. The stills in this repository are
+shot without a browser at all, from the same entry point:
+
+```
+cd tools && npm install     # once: jsdom + three + acorn, dev only
+npm run shots               # screens/shot_start.png, shot_8s.png, shot_16s.png
+W=1920 H=1080 npm run shots 8s
+```
+
+`tools/shots.mjs` extracts the module script out of `index.html`, boots it in
+jsdom over a software canvas (so the painted textures are really painted),
+calls `GAME.applyShot()` for each frame, and rasterises the scene with its own
+renderer. No GPU, no browser, no wall clock — the same commit always produces
+the same bytes, which is what makes two screenshots comparable.
+
 Screenshot mode hides the menu, the roads sheet, the results card and the boot
 curtain, seats her and Ren at the recorded distances, snaps the chase camera to
 its rig instead of easing into it, paints the HUD once with those numbers, and

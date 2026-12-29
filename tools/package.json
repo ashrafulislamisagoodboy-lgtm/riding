@@ -1,0 +1,17 @@
+{
+  "name": "coastal-downhill-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Deterministic still renderer and asset generator — dev only, nothing here ships",
+  "type": "module",
+  "scripts": {
+    "shots": "node shots.mjs",
+    "assets": "node make_assets.mjs",
+    "check": "node extract.mjs"
+  },
+  "dependencies": {
+    "acorn": "^8.19.2",
+    "jsdom": "^31.3.0",
+    "three": "^0.170.0"
+  }
+}

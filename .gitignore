@@ -1,1 +1,3 @@
 screens/
+tools/.build/
+tools/node_modules

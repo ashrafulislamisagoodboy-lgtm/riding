@@ -1,0 +1,152 @@
+# Visual bible — read off the reference frames
+
+Ten frames from the reference game (`ride-l.pdf`, pages 1–10, timestamps 0:00.4
+to 1:23.1; page 11 is an advert and is ignored), plus the current game's three
+deterministic stills. Hexes are sampled from the frames, so they are approximate
+but not invented. Nothing here is traced, copied or used as a texture: it is a
+description of what to build in real 3D.
+
+## 1. Character and board
+
+* **One playable girl, one rival.** Player: about 1.65 m, slim, long dark-brown
+  hair to the shoulder blades, mid-blue hoodie with the hood down and the
+  sleeves pushed to the elbow, black shorts, bare legs, low white-grey
+  sneakers. Ren: smaller, white hair, dark top, on a red deck.
+* **Board**: a longboard, roughly 0.95 m, orange-to-red deck with a dark grip
+  strip, four red-white wheels, seen clearly from behind — it is the anchor of
+  every chase frame and it must never disappear under her feet.
+* **Pose**: upright with the arms out for balance at speed, a deep crouch with
+  the board across the line in a slide, both arms up on the end card. The
+  silhouette is open — no arms glued to the body — and the hair swings with the
+  turn.
+* **Scale check**: her head is about one seventh of her height; the board is
+  about 1.5 road-widths of her shoulder span; the guardrail comes to mid-thigh.
+
+## 2. Road
+
+* Two lanes, about 6.5–7 m of tarmac: **bright yellow centre line** (dashed on
+  the straights, unbroken through the bends) and **white edge lines**.
+* Dry tarmac is a **cool blue-grey**, not neutral grey — `#637083` in sun,
+  `#7582a0` on the lit crown, `#596174` in shade — with a bright specular sheen
+  down the middle and long hard cast shadows.
+* Wet stretches are a **near-perfect mirror**: sky, cloud, trees, poles,
+  guardrail and the rider all reflect, at maybe 85 % strength, and the
+  wet/dry boundary is a ragged tongue, never a straight line.
+* Markings reflect too, and the reflection of the yellow line is the brightest
+  thing in the lower third of several frames.
+
+## 3. Camera
+
+* Third-person chase, 2.0–2.5 m behind and 1.2–1.6 m above the deck, wide lens
+  (average 70–80° horizontal), looking slightly down the road so the tarmac
+  fills the bottom third and the board sits near the bottom centre.
+* Strong **roll (±10–15°) into slides and hairpins**; the horizon tilts, the
+  rider counter-rotates. On straights the horizon is level and the road runs to
+  a vanishing point near the centre.
+
+## 4. Trees
+
+* Painterly clusters, not single blobs: each tree is 5–15 rounded clumps of
+  foliage at 3–5 tone steps — dark core `#1d3e34`, mid `#486a52`, lit `#75a066`,
+  high light `#92b66a` — with a warm brown trunk visible under the canopy and a
+  darkened underside where the crown overhangs the grass.
+* Silhouettes vary: tall narrow ones, wide flat ones, some scrappy ones; they
+  overlap into a wall along the inland side and stand alone on the sea side.
+* The canopy edges are *painted* — soft, chipped, with sky showing through.
+
+## 5. Grass
+
+* Painted brush strokes, not noise: light patches where the sun lands, dark
+  patches under the trees, dry bleached streaks on the crowns, and tufts
+  (two or three blades) scattered densely within 15 m of the road.
+* **Dirt at the road edge**: a sun-baked brown strip a couple of metres wide
+  between the tarmac and the green, ragged on its outer edge, with gravel and
+  scuff marks, worn through to grass in patches.
+
+## 6. Ocean
+
+* `#7fd3d8`–`#85c1c8` turquoise at the sand, `#4a8c78` teal in the middle
+  distance, `#335977` deep blue offshore; white surf lines parallel to the
+  shore, rocks and reef breaks in the shallows, and layered hazy headlands
+  (`#5b8968` → blue-grey) receding to the right.
+
+## 7. Sky
+
+* Deep blue zenith (page 4 samples `#1649b4`) thinning to `#3b7ccc` and then to
+  a pale cyan haze band (`#9ed3db`) at the horizon.
+* **Big cumulus**: bright white tops `#fbfdfd`, pale blue-grey shaded flanks
+  `#9ebbde`, warm-cream lit edges, and a flat darker base. Several towers per
+  frame, different sizes, plus thin high cirrus streaks.
+* One sun, upper left, warm; **no visible disc, no lens flare**; the light is
+  hard enough to throw long shadows on dry tarmac.
+
+## 8. Poles, wires, guardrail
+
+* Poles every 40–50 m on the seaward side: grey-blue concrete or steel
+  (`#6a6f78`), a dark crossarm, insulator stubs, and 3–4 **thick sagging wires**
+  that cross the frame diagonally and re-appear in the wet reflection.
+* Guardrail: continuous beam on posts above the sea, blue-grey, following every
+  seaward stretch; white delineator posts with an orange band at the verge.
+
+## 9. Vehicles
+
+* A handful only: a **green van** and a **white car**, low-poly but painted,
+  either parked at the edge or coming the other way. They reflect in the wet
+  road like everything else.
+
+## 10. HUD
+
+* Top left: `0:10.4` clock and a small `Ren 92 m behind` line under it.
+* Top centre: a dark translucent tutorial pill — `Hold space to slide through the bend`.
+* Top right: pause button and a vertical squiggly course map with a coloured dot.
+* Bottom left: speed as a **huge italic white numeral** with a dark outline and
+  a small `km/h` — e.g. `97`.
+* Bottom right: score, same italic treatment, `×2` in gold when armed.
+* Popups: gold/amber lettering with a black outline and a slight tilt
+  (`Over the cones`, `+480 ×2`), rising and fading.
+* End card: `You beat Ren!`, three stat columns, a yellow `Ride again` and a
+  blue `Choose a road`.
+* Do not copy the watermark or any advertisement text into the game.
+
+## 11. Palette
+
+| | reference |
+| --- | --- |
+| sky | zenith `#1649b4`, mid `#3b7ccc`, horizon haze `#9ed3db` |
+| clouds | lit `#fbfdfd`, shade `#9ebbde` |
+| tarmac dry | `#637083` / `#7582a0`, shade `#596174` |
+| tarmac wet | mirror of the sky, `#487cc1` … `#b9cef0` |
+| centre line | bright yellow, about `#e8b93a` in sun |
+| grass | lit `#7ca15d` / `#779d60`, mid `#4a8140`, shade `#2a5c34` |
+| foliage | `#1d3e34` … `#92b66a` |
+| ocean | `#85c1c8` → `#4a8c78` → `#335977` |
+| guardrail | blue-grey `#5b7b76` / `#779b92` |
+| HUD | white with a near-black outline, gold `#e8a13a` accents |
+
+## 12. Gap table — current 8 s still vs the closest reference frame
+
+Closest reference: page 1 (0:00.4, the start) for composition and page 2
+(0:10.4) for speed and the wet bend. Part numbers are the 20-part graphics plan.
+
+| Area | Reference | Current game | Exact gap | Part |
+| --- | --- | --- | --- | --- |
+| Clouds | 5–10 cumulus towers, painted lumps, bright top / blue-grey flank / warm edge | 4 soft pillows, flat white, feathered edge | no tower structure, no shaded side, no warm-cool split, no busy sky | 7 |
+| Sky | deep zenith → pale horizon band | smooth two-stop gradient, faint banding | zenith not deep enough, no haze band, gradient steps visible | 7 |
+| Grass | painted strokes, light/dark patches, dry streaks, dense tufts | flat mid-green, faint broad bands, texture barely reads | tile contrast far too low, no dry/bleached accents, no clump shadow | 9 |
+| Dirt verge | sun-baked strip with ragged edge | brown ribbon present, straight outer edge | edge seam, no raggedness, missing on the seaward side | 9 |
+| Trees | 3–5 tone painterly canopies, varied silhouettes, visible under-canopy shadow | uniform dark broccoli, one green, no tonal steps | needs per-clump tone, darkened undersides, silhouette variety | 10 |
+| Far hills | layered blue-green ridges with texture | flat pale band behind the trees | no layering, no texture, too desaturated | 8 + haze |
+| Ocean | turquoise → teal → deep, surf lines, rocks, hazy headlands | bright cyan sheet, white stripes, pale cone islands | water too light and even; islands read as triangles; no surf structure | 8 |
+| Guardrail | continuous beam + posts on every seaward stretch | exists but sparse, in some stretches only | post cadence, shadow line, coverage | 13 |
+| Poles & wires | 4–6 poles a frame, thick sagging wires, grey-blue | one brown pole visible, hairline wires | colour, wire gauge and sag, crossarm detail, density | 12 |
+| Road markings | bright yellow centre line, white edges | tan/brown centre pair, white edges | centre line colour and dash cadence wrong | 3 |
+| Wet reflection | near-mirror with a light hand, wet/dry tongue | strong mirror but navy-tinted | reflection tinted too dark/blue; boundary too straight | 4 |
+| Dry patches | matte grey with hard shadows | wet everywhere in the 8 s frame | dry/wet mix not visible this early | 4 |
+| Rider | stylised girl, hair motion, folds, real hands and feet | boxy limbs, mitts, no feet, hair helmet | model quality and pose | 11 |
+| Spray | fan of water off the rear truck in slides | a thin trail | volume, fan shape, droplets | 14 |
+| Camera | 70–80° lens, low, board in the bottom third | ~46° lens, flat horizon at 8 s | lens too narrow, no roll, rider too small | 6 |
+| HUD | huge italic numerals, tutorial pill, course map | present but smaller, flat; not in the offline still | typography scale, course-map squiggle, popup styling | 15 |
+| Popups | gold outlined, tilted, with multiplier | plain white text | style, motion, colour | 15 |
+| Houses / torii | houses on the hillside, torii at the finish | torii only at 1848 m | houses missing | 16 |
+| Vehicles | green van, white car, painted low-poly | 7 cars exist, none in frame | colour and placement in view | 17 |
+| Light & haze | warm hard sun, long shadows, aerial perspective | flat overcast-ish light | no cast shadows in the still, no warm/cool split | 18 |
