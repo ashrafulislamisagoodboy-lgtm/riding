@@ -276,7 +276,6 @@ const kb = (n) => (n / 1024).toFixed(1) + ' KB';
 for (const [k, v] of Object.entries(report)) {
   console.log(k.padEnd(8), kb(v.bytes).padStart(9), ' sha256', v.sha256.slice(0, 16) + '…');
 }
-fs.writeFileSync(path.join(OUT, '..', 'textures.json'), JSON.stringify(report, null, 2) + '\n');
 console.log('written to assets/textures/');
 
 /* =====================================================================
@@ -522,7 +521,6 @@ const MODELS = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 
   fs.writeFileSync(path.join(MODELS, 'crate.glb'), glb);
   report.crate = { bytes: glb.length, sha256: crypto.createHash('sha256').update(glb).digest('hex') };
   console.log('crate'.padEnd(8), kb(glb.length).padStart(9), ' sha256', report.crate.sha256.slice(0, 16) + '…');
-  fs.writeFileSync(path.join(OUT, '..', 'textures.json'), JSON.stringify(report, null, 2) + '\n');
 }
 
 /* ---------- the manifest -------------------------------------------------
