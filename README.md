@@ -31,7 +31,7 @@ screenshots of the same URL are the same picture:
 
 | URL | |
 | --- | --- |
-| `index.html?shot=start` | the start line |
+| `index.html?shot=start` | the start line — 3.00 m, standing, Ren 7.40 m ahead and off her line |
 | `index.html?shot=8s` | 8.00 s in — 134.88 m, 87.6 km/h, Ren 20.26 m up the road |
 | `index.html?shot=16s` | 16.00 s in — 352.45 m, 101.0 km/h, Ren 15.52 m ahead, on the inside |
 | `&hud=0` | hide the HUD as well |
@@ -106,6 +106,37 @@ turned everything past the last headland — including the whole bay — into on
 flat pale blue; the ramp now runs to 2400 m on land and 5200 m on water, so the
 turquoise is still turquoise when you can see it.
 
+## The camera
+
+Part 3 of 20 is camera framing only — no model was touched. The chase rig came
+in and down: 5.55 m up the road behind her and 1.99 m over the tarmac, against
+6.2 m and 2.35 m, still aimed 16 m ahead and still pinning the sky line at 42 %
+of the frame from the top.
+
+The lens is speed-coupled. It opens from 70° to 82° across the screen between
+rest and 100 km/h, and the rig closes along the same ray by the ratio of the
+tangents — `hold = tan(70°/2) / tan(fov/2)` — so the widening lens does not
+shrink her: at 0, 25, 50, 75 and 100 km/h her projected height stays within
+5 % of itself while the coast opens out around her. Put another way, the world
+grows and she does not.
+
+Measured on the rendered frames, not by eye. `harness/measure_player.mjs`
+renders each shot twice — once with her, once without — differences the two and
+reports the bounding box of what changed, so the numbers below are pixels in the
+delivered PNGs:
+
+| 1280×720 | start | 8.00 s |
+| --- | --- | --- |
+| rider, head to sole | **250 px** | **238 px** |
+| rider plus board | 276 px | 269 px |
+| her board's deck, from the top | 90 % | 89 % |
+| the hill ridge, against the sky | row 299 — 41.5 % | row 295 — 41.0 % |
+
+The board is clear of her feet and inside the frame with road under it, she sits
+lower centre (48.9 % across), and Ren is ahead of her at the start line — 7.4 m
+up the road and 2.45 m off her line, where her white hair and dark jacket read
+against the tarmac instead of vanishing into Ren's own silhouette.
+
 ## Checking it
 
 The `harness/` folder next to this repository holds a jsdom-based suite that
@@ -116,6 +147,7 @@ positions, the HUD text. Latest run:
 ```
 s1check   78 checks   screenshot mode, the frozen frame, the asset pipeline
 s2check   62 checks   palette, lights, shadows, fog, the inks
+s3check   25 checks   the rig, the dolly, the measured height, Ren in frame
 ```
 
 plus the part suites from earlier work (`gfx`, `g2`–`g8`, `car`, `ren`, `hud`,

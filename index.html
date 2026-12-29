@@ -4396,14 +4396,14 @@ GAME.player.distance = PLAYER.distance;
    ------------------------------------------------------------------ */
 const DEG = Math.PI / 180;
 const CHASE = {
-  back: 6.2,             // G2: metres up the road behind her
-  up: 2.35,              // ...and this far above the tarmac she is riding
+  back: 5.55,            // Part 3: metres up the road behind her — closer
+  up: 1.99,              // ...and this far above the tarmac: lower than it was
   ahead: 16,             // where the lens is pointed, from her
   horizon: 0.42,         // G2: the sky line, measured from the top of the screen
   clear: 0.7,            // the least air under the lens before the guard lifts it
-  fovLow: 70, fovHigh: 82,                 // G2: degrees ACROSS the screen
-  fovFrom: 60, fovTo: 100,                 // km/h — and it opens late, so she
-  fovEase: 2,                              // stays a big shape until she is flying
+  fovLow: 70, fovHigh: 82,                 // Part 3: degrees ACROSS the screen
+  fovFrom: 0, fovTo: 100,                  // km/h — the lens opens from the
+  fovEase: 1,                              // first push and keeps going
   pitchDown: -8 * DEG, pitchUp: 14 * DEG,  // a guard on the aim, not a style
   rollMax: 18 * DEG,
   rollBend: 0.30,        // rad of bank per rad of lateral acceleration
@@ -4434,8 +4434,8 @@ const _camRoad = new THREE.Vector3();
 const _camTan = new THREE.Vector3();
 
 /* the point up the road behind her — off the line before the start */
-function cameraAnchor(distance, lateral, out) {
-  const s = distance - CHASE.back;
+function cameraAnchor(distance, lateral, out, back) {
+  const s = distance - (back === undefined ? CHASE.back : back);
   if (s >= 0) return getTrackPoint(s, lateral, out);
   getTrackPoint(0, lateral, out);
   getTrackTangent(0, _camTan);
@@ -4457,17 +4457,28 @@ function placeChaseCamera(dt) {
   CAM.lat = snap ? RACE.lateral : damp(CAM.lat, RACE.lateral, latTau, step);
 
   const road = getTrackPoint(RACE.distance, CAM.lat, _camRoad);
-  cameraAnchor(RACE.distance, CAM.lat, _camAnchor);
-  const yTarget = Math.max(road.y + CHASE.up, _camAnchor.y + CHASE.clear);
-  CAM.y = yTarget;        // no lag on the height: she must sit 3.1 m under the lens
+
+  /* --- the lens opens with speed, and the rig dollies in to match ------
+     Part 3: a wider lens would shrink her, so the camera closes the gap by
+     exactly the amount the angle opens. She stays the same size on screen
+     from the start line to the bottom, while the road and the sky widen
+     around her — which is what the speed should do. */
+  const fastFor = (kmh) => Math.pow(clamp((kmh - CHASE.fovFrom) / (CHASE.fovTo - CHASE.fovFrom), 0, 1), CHASE.fovEase);
+  const fast = fastFor(kmh);
+  const fovT = lensFor(CHASE.fovLow + (CHASE.fovHigh - CHASE.fovLow) * fast);
+  const hold = Math.tan(lensFor(CHASE.fovLow) * DEG * 0.5) / Math.tan(fovT * DEG * 0.5);
+  const backNow = CHASE.back * hold;
+  const upNow = CHASE.up * (0.86 + 0.14 * hold);   // she keeps most of the height
+
+  cameraAnchor(RACE.distance, CAM.lat, _camAnchor, backNow);
+  const yTarget = Math.max(road.y + upNow, _camAnchor.y + CHASE.clear);
+  CAM.y = yTarget;        // no lag on the height: the sky line must hold still
 
   /* --- the point she is pointed at: sixteen metres up the road -------- */
   const aheadAt = Math.min(RACE.distance + CHASE.ahead, TRACK.length - 0.5);
   const aim = getTrackPoint(aheadAt, CAM.lat, _camAim);
 
-  /* --- the lens opens with speed: 70° across, 82° at the top ---------- */
-  const fast = Math.pow(clamp((kmh - CHASE.fovFrom) / (CHASE.fovTo - CHASE.fovFrom), 0, 1), CHASE.fovEase);
-  const fovT = lensFor(CHASE.fovLow + (CHASE.fovHigh - CHASE.fovLow) * fast);
+  /* --- and the lens itself ------------------------------------------- */
   CAM.fov = snap ? fovT : damp(CAM.fov, fovT, CHASE.fovTau, step);
   if (Math.abs(camera.fov - CAM.fov) > 0.005) {
     camera.fov = CAM.fov;
@@ -10126,8 +10137,11 @@ GAME.loadAssets = loadAssets;
    ------------------------------------------------------------------ */
 const SHOT_FRAMES = {
   /* recorded from a clean run with Up held (see harness/s1check.mjs) */
-  start: { t: 0, distance: 3.0, speed: 0, renGap: 5.0, renLateral: 0, lateral: 0 },
-  '8s': { t: 8, distance: 134.88, speed: 24.32, renGap: 20.26, renLateral: 0.41, lateral: 0 },
+  /* Part 3: she stands a little left of the centre line and Ren holds the
+     right lane seven metres up the road, so the start frame has both riders
+     in it and the board is not lost under a yellow line */
+  start: { t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95 },
+  '8s': { t: 8, distance: 134.88, speed: 24.32, renGap: 20.26, renLateral: 0.41, lateral: 0.41 },
   '16s': { t: 16, distance: 352.45, speed: 28.06, renGap: 15.52, renLateral: -2.77, lateral: 0 }
 };
 const SHOT = {
