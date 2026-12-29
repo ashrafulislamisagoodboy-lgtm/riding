@@ -106,6 +106,61 @@ turned everything past the last headland — including the whole bay — into on
 flat pale blue; the ramp now runs to 2400 m on land and 5200 m on water, so the
 turquoise is still turquoise when you can see it.
 
+## The sky
+
+Part 7 is the sky alone. The dome is one sphere nine kilometres across, drawn
+from the inside with no depth writes and no fog, and its whole look is four
+colours and a height: `#c9efff` at the horizon, `#1f8cff` through the middle,
+`#0b6fe0` overhead, and a slightly paler `#bfe8ff` below the line where the
+dome meets the sea. The ramp is `t = pow(h, 0.62)` — the power opens the pale
+band out over the first few degrees of height, so the wash above the hills is
+wide and the deep blue only arrives overhead — then two smoothsteps carry it
+`horizon → mid` by 42 % and `mid → top` by 82 %. A ±1 in 127 dither is added at
+the end, or a gradient this long would band into rings on a 720-row frame.
+
+There was never a sun disc in the scene, and no glare quad either: the sun has
+always been a directional light with a picture-free job. What read as glare in
+the early Part 7 stills was the border of the old cloud tiles, and that is gone
+with them.
+
+A cloud is now one billboarded quad carrying a painted tile — thirty-odd flat
+clouds in the sky and not one stacked sprite among them. The tiles are painted
+once at load into an alpha buffer, not a colour one: a soft Gaussian skirt plus
+a tighter core per dab, so the body goes solid while the rim keeps a long turn.
+Then a single vertical shade is laid over the finished mass — the crown white,
+the underside the pale blue of `#d7ecff`, a shade brighter on her left where the
+sun is, and a slow mottle on top so the white is paint rather than paper. That
+order matters: colouring each dab as it is drawn is what makes clouds look like
+foam of grey bubbles, and a mass painted in one colour and shaded once cannot.
+
+The shape is four tiers of lobes — a wide flat base, a rounder body, the
+cauliflower crown and a couple of bumps on its shoulders — sized so a cumulus is
+about twice as wide as it is tall, stands on a base flat to three pixels, and
+has a top edge that wanders fifty. The tile's border ring is multiply-faded to
+nothing by an ellipse before the texture is made, so the rectangle a cloud was
+painted on is provably invisible, and the strongest the paint gets inside that
+ring is still mid-alpha. Nothing in a cloud is darker than `#b9` in any channel
+and nothing is red-biased: white, or blue, or the blend between them.
+
+Twelve thin streaks ride above them, painted the same way and tapered to a point
+at both ends. They are the only thing in the sky that is pure white all through.
+
+| | |
+| --- | --- |
+| dome | radius 9000 m, four stops, `pow(h, 0.62)`, dither ±1/255 |
+| painted tiles | 4 cumulus at 384 × 240, 3 streaks at 640 × 160, 29–30 dabs each |
+| cumulus | 9 huge (356–552 m, 10–15° up, 0.9–1.2 km out), 10 medium, 10 small and far |
+| streaks | 12, 1.4–2.5 km wide and a tenth as tall, 9–17° up, 52–72 % opaque |
+| draws | 41 sprites, seven textures between them, one quad a cloud |
+| grey | none — the darkest paint in any cloud is `#b9` and every solid pixel is blue-biased |
+
+`screens/part7_8s.png` is the 8 s frame from the chase lens, and it measures: the
+top of the picture at rgb 50,138,241 and the sky just above the hills at
+142,188,240, so the gradient runs pale-down as it should; 3.9 % of the frame
+inside a white cumulus and 1.75 % in their pale blue undersides; and not one grey
+pixel anywhere in the top 40 %, which is the whole of the brief's "no grey flat
+bottoms". There is no orphan white spot in the sky that is not part of a cloud.
+
 ## The dry road
 
 Part 4 of 20 is the road surface, and only the road surface. Tarmac is not a
@@ -262,6 +317,10 @@ s4check   29 checks   the asphalt's pixels, the worn paint, the gravel, the
 s5check   43 checks   the wet patches: 36.8 % coverage, long ragged shapes,
                      the line through it, both measured on the live field and
                      on the rendered 8 s frame — plus the Part 6 hand-over
+g4check   86 checks   the sky: one four-stop ramp and nothing else up there, the
+                     painted tile's crown, underside and empty border read
+                     back pixel by pixel, the 41 quads and their arcs, and the
+                     delivered 8 s still measured as a picture
 s6check   48 checks   the reflection: three live mirrors on the nearest
                      stretches, the plane on the ribbon, the ripple and the
                      Fresnel, her own inverted figure inside the portrait
