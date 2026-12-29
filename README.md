@@ -130,6 +130,44 @@ the old texture left it, so the road can change without moving a tree, a bush, a
 pole or a puddle. And the road's UV tile is 2 × 7.6 m, which is what keeps the
 texels square: at 18 m down the hill, every stone was stretched 2:1.
 
+## The wet road
+
+Part 5 of 20 is the shape of the water, and nothing else: at this stage a puddle
+is a dark wash of wet asphalt over the dry road, with no reflection in it yet.
+The reflection is the next part's job, and the mirror shader is still in the page
+waiting for it — `WET.mirrorShader`, defined and attached to nothing.
+
+The plan alternates from the line — 32 m of water, 33 m of tarmac, twenty-nine
+puddles down the hill — so the drop-in reads wet, dry, wet, dry. Inside a
+stretch the water is not a sheet. A band whose half-width wanders between a
+third of the road and all of it, leans to one side of the crown and back, and is
+frayed by two octaves of noise, decides where the wet lies; a second noise
+punches dry islands through it. Every edge is a melt of a third of a metre, so a
+waterline is a ragged transition and never a cut.
+
+Coverage is measured, not assumed. `WET.measure()` walks the carriageway in
+half-metre steps and reports the share that is under water:
+
+| | |
+| --- | --- |
+| the stage | **36.8 %** of the carriageway — 12 923 wet samples of 35 150 |
+| the first 300 m | **40.0 %**, five wet runs of 32 m and four dry of 33 m |
+| patches | 29 stretches of 22–32 m, 99 % of their cross-sections a metre or more wide |
+| dry ground | 91 % of wet stations have dry tarmac beside the water, up to 5.0 m of it |
+| waterline | median 0.40 m across, wandering 5.4 m between stations 4 m apart |
+
+The wash is drawn `#0c1116` — near-black water standing in the voids of the
+surface — and takes a grey `#74808f` back only at a grazing angle, where a wet
+road behaves like a sheet of sky. Its deepest film is 78 % opaque, which leaves a
+fifth of the paint showing: the centre line reads `#715d19` through the water
+against `#f6c420` on dry tarmac, still yellow, still there. It is laid 32 mm over
+the asphalt — over the 20 mm paint, so the line is never occluded — on one ribbon
+per stretch that follows the spline at its own stations and never sinks into it.
+
+Measured on the 8 s still (`screens/part5_8s.png`): the wet road is luma 41
+against 23 for the dry, and carries *less* blue cast than the dry tarmac (49 %
+against 61 %) — the wash adds no colour of its own.
+
 ## The camera
 
 Part 3 of 20 is camera framing only — no model was touched. The chase rig came
@@ -174,6 +212,12 @@ s2check   62 checks   palette, lights, shadows, fog, the inks
 s3check   25 checks   the rig, the dolly, the measured height, Ren in frame
 s4check   29 checks   the asphalt's pixels, the worn paint, the gravel, the
                      road's width and markings projected through the camera
+s5check   42 checks   the wet patches: 36.8 % coverage, long ragged shapes,
+                     dark-not-blue water, the line through it, both measured
+                     on the live field and on the rendered 8 s frame
+wetcheck  28 checks   the wet road's interface and geometry: the plan, the
+                     field the spray reads, one ribbon per stretch on its
+                     own spline, nothing reflecting yet
 ```
 
 plus the part suites from earlier work (`gfx`, `g2`–`g8`, `car`, `ren`, `hud`,

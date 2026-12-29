@@ -3340,58 +3340,59 @@ console.log(
 );
 
 /* ---------------------------------------------------------------------
-   5h. WET ROAD — mirror puddles laid over the dry asphalt (Part 7, G3)
+   5h. WET ROAD — the puddles as shape (Part 5 of 20)
    ---------------------------------------------------------------------
-   The road alternates between dry asphalt and mirror water on a fixed
-   rhythm: 28 m wet, 14 m dry, over and over, starting at the line — so the
-   first 300 m are exactly seven of those cycles and the look lands the
-   moment she drops in.
+   Part 5 is the wet patches themselves, before anything reflects in them.
+   So the water at this stage is a dark wash of wet asphalt laid over the
+   dry road in long irregular tongues, and nothing else: no sky, no mirror,
+   no blue paint. The reflection is the next part's job.
 
-   Every 28 m sheet is cut into two 14 m flat plates, each 7.2 m wide, laid
-   0.015 m over the asphalt and turned to the spline's yaw and pitch at its
-   own midpoint. The four nearest plates to her are real Three.js
-   Reflectors: the addon renders the scene from the mirrored camera, so the
-   water carries the actual sky, clouds, trees, poles and the rider. The
-   rest are one bright sky-blue shader with painted cumulus and ripple
-   streaks, which is all a distant puddle needs to read as water.
+   The plan still alternates water and tarmac — 32 m wet, 33 m dry, from the
+   line — so the first 300 m hold five unmistakable cycles. What changed is
+   that the water no longer spans the road as a flat sheet: inside each
+   stretch a band of noise decides where it lies, so a puddle is a long
+   ragged tongue with tarmac showing beside it, and its edge melts over a
+   third of a metre rather than stopping on a straight line. The wash is drawn
+   0.032 m over the asphalt, which is above the paint, so the yellow centre
+   line shows through it — dimmed where the water is deep, clear where the
+   puddle is only a sheen.
 
-   Both flavours are blue (the water tint is #9fc8e8), both fade out through
-   their own UVs plus noise so no puddle has a cut edge, and both ripple a
-   little. WET.intervals is still the wetness map the spray and the sound
-   read, and WET.isWetAt(distance) is unchanged.
+   Coverage — the share of the road's own surface under water — is measured,
+   not assumed: WET.measure() walks the carriageway and reports it.
    ------------------------------------------------------------------ */
 const WET = {
   intervals: [],
-  coverage: 0,
-  ratio: 2 / 3,           // G3: 28 m wet of every 42 m
-  rhythm: { wet: 28, dry: 14 },
+  dryGaps: [],
+  coverage: 0,            // metres of the stage that sit inside a wet stretch
+  coverageFrac: 0,        // share of the carriageway under water, whole stage
+  coverageFrac300: 0,     // ...and over the first 300 m
+  rhythm: { wet: 32, dry: 33 },
   uniforms: null,
   material: null,
   group: null,
-  meshes: [],             // the far plates (sky-blue shader)
-  plates: [],             // every 14 m puddle, near or far
-  reflectors: [],         // the four live mirrors
-  liveUnderPlayer: false, // is she standing on one of them?
+  meshes: [],             // one ribbon per wet stretch
+  plates: [],             // the same ribbons, under the name the harness reads
+  reflectors: [],         // empty until the reflection part
+  reflections: false,
+  liveUnderPlayer: false,
+  maskAt: null,
   isWetAt: null,
   wetnessAt: null,
-  update: null
+  measure: null,
+  update: null,
+  tick: null
 };
 GAME.wet = WET;
 
-/* --- 1. the rhythm: 28 m of mirror, 14 m of dry, from the line ------
-   The first 300 m are nothing but that cycle, seven times over, so the
-   pattern is unmistakable the moment she drops in. Past the 300 m mark
-   every fourth dry gap stretches to 56 m: the water still dominates the
-   hill, and the tyres still get real stretches of tarmac to scuff. */
+/* --- 1. the plan: 24 m of water, 18 m of tarmac, from the line ------
+   Five cycles get the first 300 m, so the alternation is unmistakable from
+   the drop-in, and it runs the same rhythm to the torii. */
 (function planWetness() {
   const wet = WET.rhythm.wet, dry = WET.rhythm.dry;
-  const longGap = 56, longEvery = 4;
-  const shortRun = 300;                  // the guaranteed stretch
   const stopAt = TRACK.length - 8;
-  let s0 = 0, gapIndex = 0;
+  let s0 = 0;
 
-  WET.shortRun = shortRun;
-  WET.dryGaps = [];
+  WET.shortRun = 300;
 
   while (s0 + 8 < stopAt) {
     const start = s0;
@@ -3403,55 +3404,135 @@ GAME.wet = WET;
       length: end - start,
       centre: (start + end) * 0.5
     });
-    const gap = s0 < shortRun ? dry : (gapIndex++ % longEvery === longEvery - 1 ? longGap : dry);
-    WET.dryGaps.push({ start: end, end: Math.min(stopAt, end + gap), length: gap });
-    s0 = end + gap;
+    WET.dryGaps.push({ start: end, end: Math.min(stopAt, end + dry), length: dry });
+    s0 = end + dry;
   }
   WET.coverage = WET.intervals.reduce((acc, iv) => acc + iv.length, 0);
-
-  /* --- public queries --------------------------------------------- */
-  WET.isWetAt = function (distance) {
+  WET.stretchAt = function (distance) {
+    for (let i = 0; i < WET.intervals.length; i++) {
+      const iv = WET.intervals[i];
+      if (distance >= iv.start && distance <= iv.end) return iv;
+      if (distance < iv.start) break;
+    }
+    return null;
+  };
+  WET.isInStretch = function (distance) {
     for (let i = 0; i < WET.intervals.length; i++) {
       const iv = WET.intervals[i];
       if (distance >= iv.start && distance <= iv.end) return true;
-      if (distance < iv.start) break;           // intervals are sorted
+      if (distance < iv.start) break;
     }
     return false;
   };
-
-  /* 0..1 with soft ends, for spray strength rather than an on/off switch */
-  WET.wetnessAt = function (distance) {
-    let best = 0;
-    for (let i = 0; i < WET.intervals.length; i++) {
-      const iv = WET.intervals[i];
-      const d = Math.min(distance - iv.start, iv.end - distance);
-      if (d >= 0) best = Math.max(best, Math.min(1, d / 6 + 0.35));
-      else if (distance < iv.start) break;
-    }
-    return best;
-  };
 })();
 
-/* --- 2. the far water — bright sky blue, painted cumulus, ripples ---- */
-/* Part 2: wet tarmac, not a paddling pool. The old #9fc8e8 was the palest
-   blue in the whole frame and every puddle floor sat on it, which is what
-   made the wet road read as a flat baby-blue sheet. Deep bay water over
-   dark asphalt: the reflection still lightens it, but it starts low. */
-const PUDDLE_BLUE = 0x46708c;              // the tint every puddle carries
+/* --- 2. the shape ------------------------------------------------------
+   One field decides where the water lies, and it is the same field in the
+   shader, in the coverage measurement and in the still harness: two octaves
+   of value noise, squashed across the road (0.085 → 12 m features) and
+   stretched along it (0.026 → 38 m features), so the puddles come out long
+   rather than round. Everything below is fract/hash arithmetic on doubles,
+   which is what the GLSL does in single precision too. */
+const WET_SHAPE = {
+  widen: 0.030,          // 1/m along the road: how the band's width wanders (33 m)
+  base: 0.66, amp: 0.36, // the band is this much of the half-width, plus this much more
+  drift: 0.021, sway: 1.50,  // the tongue leans to one side of the crown and back (48 m)
+  ragA: 0.22, ragB: 0.09,// the two octaves that fray the edge (per metre)
+  melt: 0.16,            // metres of melt at the edge
+  island: 0.085,         // 1/m: the dry islands that break a long puddle up
+  islandLo: 0.06, islandHi: 0.26,
+  endFade: 1.4,          // metres of fade at the start and end of a stretch
+  side: 0.34,            // metres of fade at the tarmac's own edge
+  depth: 0.78            // how opaque the wash is where it is deepest
+};
+function wetFract(v) { return v - Math.floor(v); }
+function wetHash(x, y) {
+  let px = wetFract(x * 123.34), py = wetFract(y * 456.21);
+  const d = px * (px + 45.32) + py * (py + 45.32);
+  px += d; py += d;
+  return wetFract(px * py);
+}
+function wetNoise(x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const a = wetHash(ix, iy), b = wetHash(ix + 1, iy);
+  const c = wetHash(ix, iy + 1), d = wetHash(ix + 1, iy + 1);
+  const ab = a + (b - a) * ux, cd = c + (d - c) * ux;
+  return ab + (cd - ab) * uy;
+}
+function wetFbm(x, y, oct) {
+  let sum = 0, amp = 0.5, fx = x, fy = y;
+  for (let i = 0; i < oct; i++) { sum += amp * wetNoise(fx, fy); fx *= 2.05; fy *= 2.05; amp *= 0.5; }
+  return sum;
+}
+function smoothstepNum(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+WET.shape = WET_SHAPE;
+
+/* the water at a point on the road, 0..1 — worked out in track space, so the
+   measurement and the fragment shader cannot drift apart: they read the same
+   station and the same lateral offset and run the same arithmetic */
+WET.maskAt = function (distance, lateral) {
+  const lat = lateral === undefined ? 0 : lateral;
+  if (Math.abs(lat) > ROAD_HALF_WIDTH) return 0;
+  if (distance < 0 || distance > TRACK.length) return 0;
+  const iv = WET.stretchAt(distance);
+  if (!iv) return 0;
+
+  const S = WET_SHAPE;
+  /* how wide the water is here: a band that wanders between half the road
+     and nearly all of it, over about thirty metres */
+  const widen = wetNoise(distance * S.widen, 4.7);
+  const halfW = ROAD_HALF_WIDTH * (S.base + S.amp * widen);
+  /* the tongue leans to one side of the crown and back, which is what leaves
+     dry tarmac along one edge while the other is under water */
+  const sway = (wetNoise(distance * S.drift, 9.1) - 0.5) * 2 * S.sway;
+
+  /* and a frayed edge, two octaves deep, a couple of metres of it */
+  const rag = (wetNoise(distance * S.ragA, lat * 0.9) - 0.5) * 0.95 +
+              (wetNoise(distance * S.ragB, lat * 0.3) - 0.5) * 0.80;
+  let m = 1 - smoothstepNum(halfW - S.melt, halfW + S.melt, Math.abs(lat - sway) + rag);
+
+  /* dry islands inside the band, so a long puddle is tongues, not a sheet */
+  const island = wetNoise(distance * S.island + 11.3, lat * 0.35 + 3.1);
+  m *= smoothstepNum(S.islandLo, S.islandHi, island);
+
+  /* never a cut line at either end of the stretch */
+  const ends = Math.min(distance - iv.start, iv.end - distance) / S.endFade;
+  m *= Math.min(1, Math.max(0, ends));
+
+  /* and the wash thins out at the tarmac's edge */
+  m *= smoothstepNum(0, S.side, ROAD_HALF_WIDTH - Math.abs(lat));
+  return m;
+};
+
+/* 0..1 wetness for the spray and the tyres: the wash where it is, 0 in the
+   dry gaps between the stretches */
+WET.isWetAt = function (distance, lateral) {
+  return WET.maskAt(distance, lateral) > 0.35;
+};
+WET.wetnessAt = function (distance, lateral) {
+  const m = WET.maskAt(distance, lateral);
+  return m > 0.12 ? Math.min(1, 0.35 + m * 0.75) : 0;
+};
+
+/* --- 3. the wash: darker wet asphalt, and nothing else ----------------- */
 const wetUniforms = {
   uTime: { value: 0 },
-  uSkyTop: { value: new THREE.Color(SET.skyTop) },
-  uSkyMid: { value: new THREE.Color(SET.skyMid) },
-  uSkyHorizon: { value: new THREE.Color(SET.skyHorizon) },
-  uCloudColor: { value: new THREE.Color(0xf6fcff) },
-  uWetBase: { value: new THREE.Color(PUDDLE_BLUE) },
-  uSunColor: { value: new THREE.Color(SET.skySun) },
-  uSunDir: { value: SET.sunDirection.clone() },
+  uWetBase: { value: new THREE.Color(0x0c1116) },   // water in the voids: darker than dry tarmac
+  uSheen: { value: new THREE.Color(0x74808f) },     // the sky-grey a shallow film gives back
+  uSheenLo: { value: 0.20 },                        // how much grey even looking straight down
+  uSheenHi: { value: 0.62 },                        // ...and how much more at the horizon
   uFogColor: { value: new THREE.Color(SET.fogColor) },
   uFogNear: { value: SET.fogNear },
   uFogFar: { value: SET.fogFar },
-  uOpacity: { value: 1.0 },
-  uCloudScale: { value: 0.0021 }
+  uOpacity: { value: WET_SHAPE.depth },
+  uShapeA: { value: new THREE.Vector4(WET_SHAPE.widen, WET_SHAPE.base, WET_SHAPE.amp, WET_SHAPE.melt) },
+  uShapeB: { value: new THREE.Vector4(WET_SHAPE.ragA, WET_SHAPE.ragB, WET_SHAPE.island, WET_SHAPE.side) },
+  uShapeC: { value: new THREE.Vector4(WET_SHAPE.islandLo, WET_SHAPE.islandHi, WET_SHAPE.drift, WET_SHAPE.sway) }
 };
 WET.uniforms = wetUniforms;
 
@@ -3465,20 +3546,26 @@ const wetMaterial = new THREE.ShaderMaterial({
   polygonOffsetFactor: -4,
   polygonOffsetUnits: -8,
   vertexShader: /* glsl */`
+    attribute vec2 aTrack;          // station down the road, lateral offset
     varying vec2 vUv;
+    varying vec2 vTrack;
     varying vec3 vWorld;
     void main() {
       vUv = uv;
+      vTrack = aTrack;
       vec4 wp = modelMatrix * vec4(position, 1.0);
       vWorld = wp.xyz;
       gl_Position = projectionMatrix * viewMatrix * wp;
     }
   `,
   fragmentShader: /* glsl */`
-    uniform float uTime, uFogNear, uFogFar, uOpacity, uCloudScale;
-    uniform vec3 uSkyTop, uSkyMid, uSkyHorizon, uCloudColor, uWetBase;
-    uniform vec3 uSunColor, uSunDir, uFogColor;
+    uniform float uTime, uFogNear, uFogFar, uOpacity, uSheenLo, uSheenHi;
+    uniform vec3 uWetBase, uSheen, uFogColor;
+    uniform vec4 uShapeA;      // widen, base, amp, melt
+    uniform vec4 uShapeB;      // ragA, ragB, island, side
+    uniform vec4 uShapeC;      // islandLo, islandHi, drift, sway
     varying vec2 vUv;
+    varying vec2 vTrack;
     varying vec3 vWorld;
 
     float hash21(vec2 p) {
@@ -3495,67 +3582,64 @@ const wetMaterial = new THREE.ShaderMaterial({
       float d = hash21(i + vec2(1.0, 1.0));
       return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     }
-    float fbm4(vec2 p) {
+    float fbmOct(vec2 p, int oct) {
       float s = 0.0, a = 0.5;
-      for (int i = 0; i < 4; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; }
+      for (int i = 0; i < 4; i++) {
+        if (i >= oct) break;
+        s += a * vnoise(p); p *= 2.05; a *= 0.5;
+      }
       return s;
     }
-
     void main() {
-      vec3 toEye = cameraPosition - vWorld;
-      float dist = length(toEye);
-      vec3 V = toEye / dist;
+      /* --- the shape, in track space -------------------------------- *
+       * A band whose half-width wanders with the station, frayed by two
+       * octaves of noise and punched through with dry islands. The same
+       * arithmetic, on the same station and offset, runs in WET.maskAt(),
+       * which is what the coverage number is measured with. */
+      float station = vTrack.x;
+      float lat = vTrack.y;
+      float widen = vnoise(vec2(station * uShapeA.x, 4.7));
+      float halfW = 3.8 * (uShapeA.y + uShapeA.z * widen);
+      float sway = (vnoise(vec2(station * uShapeC.z, 9.1)) - 0.5) * 2.0 * uShapeC.w;
+      float rag = (vnoise(vec2(station * uShapeB.x, lat * 0.9)) - 0.5) * 0.95 +
+                  (vnoise(vec2(station * uShapeB.y, lat * 0.3)) - 0.5) * 0.80;
+      float dEdge = abs(lat - sway) + rag - halfW;            // 0 exactly at the waterline
+      float m = 1.0 - smoothstep(-uShapeA.w, uShapeA.w, dEdge);
+      /* the meniscus: a thin film at the shoreline that gives the sky back
+         brightest of all, which is what draws a puddle's edge */
+      float rim = exp(-pow(dEdge / 0.26, 2.0)) * 0.34;
 
-      /* a whisper of ripple so the mirror is never mathematically flat */
-      vec3 N = normalize(vec3(
-        sin(vWorld.z * 0.55 + uTime * 0.7) * 0.012,
-        1.0,
-        cos(vWorld.x * 0.47 - uTime * 0.55) * 0.012
-      ));
-      vec3 R = reflect(-V, N);
+      float island = vnoise(vec2(station * uShapeB.z + 11.3, lat * 0.35 + 3.1));
+      m *= smoothstep(uShapeC.x, uShapeC.y, island);
 
-      /* --- sky gradient by reflected elevation --------------------- */
-      float up = clamp(R.y, 0.0, 1.0);
-      vec3 refl = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.18, up));
-      refl = mix(refl, uSkyTop, smoothstep(0.16, 0.62, up));
+      /* the wash thins out at the tarmac's edge, never a cut line */
+      float edge = smoothstep(0.0, uShapeB.w, 3.8 - abs(lat));
+      float ends = smoothstep(0.0, 0.035, min(vUv.y, 1.0 - vUv.y));
+      float alpha = uOpacity * m * edge * ends;
+      if (alpha < 0.012) discard;
 
-      /* --- cumulus, anchored to world space ------------------------ */
-      float lift = max(R.y, 0.05);
-      vec2 cloudUv = (vWorld.xz + R.xz * (300.0 / lift)) * uCloudScale;
-      float c = fbm4(cloudUv);
-      float cloudMask = smoothstep(0.54, 0.76, c) * smoothstep(0.004, 0.10, R.y);
-      refl = mix(refl, mix(uCloudColor, uWetBase, 0.22), cloudMask * 0.85);
-
-      /* a breath of the pale horizon in every reflection, so the water
-         reads as a bright mirror of a hazy sky rather than deep sky blue */
-      refl = mix(refl, uSkyHorizon, 0.12);
-
-      /* sun glitter on the crest of the mirror */
-      float sunAmt = pow(max(dot(R, uSunDir), 0.0), 240.0);
-      refl += uSunColor * sunAmt * 1.5;
-
-      /* --- G3: bright blue water, never a dark glossy road --------- */
+      /* --- darker, cooler asphalt: the water fills the voids --------- */
+      vec3 V = normalize(cameraPosition - vWorld);
+      vec3 N = vec3(0.0, 1.0, 0.0);
       float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-      vec3 col = mix(uWetBase, refl, 0.30 + 0.55 * fres);
-      col = max(col, uWetBase * 0.82);            // the water keeps its blue
-      col = mix(col, uWetBase, 0.16);             // ...and its tint
+      /* a wet surface is a mirror of the sky at a grazing angle and a dark
+         hole looking straight down — never a bright blue. The thinner the
+         film (the outer edge of a tongue) the more sky it gives back. */
+      /* and the film is not even: a metre or two of mottling, so the water
+         has veins in it rather than reading as a flat wash */
+      float mott = vnoise(vec2(station * 0.55, lat * 1.4)) - 0.5;
+      float gloss = clamp(uSheenLo + uSheenHi * fres + rim + mott * 0.22, 0.0, 1.0) * (0.55 + 0.45 * m);
+      vec3 col = mix(uWetBase, uSheen, gloss);
 
-      /* --- thin white ripple streaks across the sheet -------------- */
-      float bands = vnoise(vec2(vWorld.z * 0.85, vWorld.x * 2.6) + vec2(uTime * 0.07, 0.0));
-      float rings = smoothstep(0.55, 1.0, sin(vWorld.z * 0.9 - uTime * 0.8 + vWorld.x * 0.35) * 0.5 + 0.5);
-      col += vec3(0.94, 0.98, 1.0) * smoothstep(0.64, 0.96, bands) * rings * 0.34;
-      col += uSunColor * 0.03;
+      /* the middle of a puddle stands deeper than its shoreline: it goes
+         darker, and the bright waterline is left to frame it */
+      col *= 1.0 - 0.34 * smoothstep(0.35, 1.0, m);
 
-      /* --- soft noisy edges melting into the dry asphalt ----------- */
-      float nEdge = fbm4(vWorld.xz * 0.15);
-      float nFine = fbm4(vWorld.xz * 0.62 + 17.0);
-      float ragged = (nEdge - 0.5) * 0.85 + (nFine - 0.5) * 0.34;
-      float alongFade = smoothstep(0.0, 0.13, min(vUv.y, 1.0 - vUv.y) + ragged * 0.10);
-      float sideFade = smoothstep(0.0, 0.10, min(vUv.x, 1.0 - vUv.x) + ragged * 0.12);
-      float alpha = uOpacity * alongFade * sideFade;
-      if (alpha < 0.02) discard;
+      /* a slow ripple so the wash is never a flat fill */
+      float rip = vnoise(vec2(vWorld.z * 1.7 + uTime * 0.5, vWorld.x * 2.4 - uTime * 0.3));
+      col *= 0.93 + 0.13 * rip;
 
-      float fog = smoothstep(uFogNear, uFogFar, dist);      // G1: linear, like the scene
+      float fog = smoothstep(uFogNear, uFogFar, distance(cameraPosition, vWorld));
       col = mix(col, uFogColor, clamp(fog, 0.0, 1.0));
 
       gl_FragColor = vec4(col, alpha);
@@ -3566,17 +3650,18 @@ const wetMaterial = new THREE.ShaderMaterial({
 });
 WET.material = wetMaterial;
 
-/* --- 3. the puddles themselves: 14 m flat plates along the spline ----
-   Each 28 m sheet is cut into two 14 m plates. Every plate is a flat quad
-   7.2 m across, sitting 0.015 m over the asphalt, turned to the spline's
-   yaw and pitch at its own midpoint. Four of them — the nearest to her —
-   are real Reflectors; the rest show the bright sky-blue water shader. */
+/* --- 4. one ribbon per stretch ---------------------------------------- *
+ * No 14 m plates this time: a plate's own UV fade met the next plate's and
+ * left a dry seam across the road every 14 m — the straight-edged bands that
+ * showed up in the earlier stills. Each stretch is now a single ribbon that
+ * follows the spline, sits PUDDLE.lift over its own asphalt, and carries the
+ * UVs the shape needs. */
 const PUDDLE = {
-  width: 7.2,              // metres across: most of the 7.6 m carriageway
-  length: 14,              // metres along the road: the plate size
-  lift: 0.015,             // how far over the asphalt the water sits
-  near: 4,                 // how many plates are live mirrors
-  nearRange: 190,          // how far up and down the road they are looked for
+  width: 7.56,             // metres across: the carriageway, less the last 2 cm either side
+  length: 14,              // kept for the harness: the old plate size, no longer used
+  lift: 0.032,             // over the asphalt, and above the 0.02 m paint
+  near: 0,                 // no live mirrors yet — the reflection part adds them
+  nearRange: 260,
   plates: [],
   reflectors: [],
   geometry: null
@@ -3585,7 +3670,124 @@ WET.puddle = PUDDLE;
 WET.plates = PUDDLE.plates;
 WET.reflectors = PUDDLE.reflectors;
 
-/* --- the live mirror shader: the addon's rendered scene, tinted blue --- */
+(function buildPuddles() {
+  const group = new THREE.Group();
+  group.name = 'wet-road';
+  group.renderOrder = 2;
+  scene.add(group);
+  WET.group = group;
+
+  const COLS = 5;                 // across the road: the shape lives in the shader
+  const ROW = TRACK.step;         // 1.5 m: the same stations the road itself is swept at
+  const v = new THREE.Vector3();
+  let first = null;
+
+  for (const iv of WET.intervals) {
+    const len = iv.end - iv.start;
+    const rows = Math.max(2, Math.round(len / ROW) + 1);
+    const pos = new Float32Array(rows * COLS * 3);
+    const uv = new Float32Array(rows * COLS * 2);
+    const track = new Float32Array(rows * COLS * 2);
+    const idx = [];
+
+    for (let r = 0; r < rows; r++) {
+      const s = iv.start + (len * r) / (rows - 1);
+      for (let c = 0; c < COLS; c++) {
+        const t = c / (COLS - 1);
+        getTrackPoint(s, -PUDDLE.width * 0.5 + PUDDLE.width * t, v);
+        const k = r * COLS + c;
+        pos[k * 3] = v.x;
+        pos[k * 3 + 1] = v.y + PUDDLE.lift;
+        pos[k * 3 + 2] = v.z;
+        uv[k * 2] = t;
+        uv[k * 2 + 1] = r / (rows - 1);
+        track[k * 2] = s;                                    // the station
+        track[k * 2 + 1] = -PUDDLE.width * 0.5 + PUDDLE.width * t;   // and the offset
+      }
+    }
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < COLS - 1; c++) {
+        const p0 = r * COLS + c, p1 = p0 + 1;
+        const p2 = p0 + COLS, p3 = p2 + 1;
+        idx.push(p0, p2, p1, p1, p2, p3);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('aTrack', new THREE.BufferAttribute(track, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geo, wetMaterial);
+    mesh.name = 'puddle-' + iv.start.toFixed(0);
+    mesh.renderOrder = 2;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    WET.meshes.push(mesh);
+    if (!first) first = geo;
+
+    PUDDLE.plates.push({
+      start: iv.start, end: iv.end, centre: iv.centre, length: len,
+      mesh, reflector: null, live: false
+    });
+  }
+  PUDDLE.geometry = first;
+  PUDDLE.cols = COLS;
+  PUDDLE.rowStep = ROW;
+})();
+
+/* --- 5. per frame: no mirrors to move yet ----------------------------- */
+WET.update = function (distance) {
+  /* the reflection part hangs its mirrors on these ribbons; until then the
+     only per-frame work is keeping the far ones out of the draw list */
+  for (let i = 0; i < PUDDLE.plates.length; i++) {
+    const p = PUDDLE.plates[i];
+    p.mesh.visible = p.end > distance - PUDDLE.nearRange && p.start < distance + PUDDLE.nearRange;
+  }
+  WET.liveUnderPlayer = false;
+  return 0;
+};
+WET.update(0);
+
+WET.tick = function (time) {
+  if (WET.uniforms) WET.uniforms.uTime.value = time;
+};
+
+/* --- 6. coverage, measured on the carriageway itself ------------------ */
+WET.measure = function () {
+  const step = 1.0, latStep = 0.4;
+  let wet = 0, total = 0, wet300 = 0, total300 = 0;
+  for (let s = 0; s < TRACK.length; s += step) {
+    for (let lat = -ROAD_HALF_WIDTH + latStep * 0.5; lat < ROAD_HALF_WIDTH; lat += latStep) {
+      const on = WET.maskAt(s, lat) > 0.35 ? 1 : 0;
+      wet += on; total++;
+      if (s < 300) { wet300 += on; total300++; }
+    }
+  }
+  WET.coverageFrac = total ? wet / total : 0;
+  WET.coverageFrac300 = total300 ? wet300 / total300 : 0;
+  WET.coverageWet = wet;
+  WET.coverageTotal = total;
+  return WET.coverageFrac;
+};
+WET.measure();
+
+console.log(
+  '[wet] ' + WET.intervals.length + ' puddles · ' + PUDDLE.plates.length + ' ribbons · ' +
+  WET.rhythm.wet + ' m wet / ' + WET.rhythm.dry + ' m dry from the line · ' +
+  (WET.coverageFrac * 100).toFixed(1) + ' % of the carriageway under water (' +
+  (WET.coverageFrac300 * 100).toFixed(1) + ' % over the first 300 m)'
+);
+
+/* --- the live mirror shader -------------------------------------------
+   Part 5 of 20 is the shape of the water, not its face: nothing reflects in
+   a puddle yet, so this shader is defined and left unattached. It is the
+   addon's rendered scene tinted into the water, and it is what the
+   reflection part will hang back on these same ribbons.
+   ------------------------------------------------------------------ */
 const puddleShader = {
   name: 'PuddleReflector',
   uniforms: {
@@ -3593,7 +3795,7 @@ const puddleShader = {
     tDiffuse: { value: null },
     textureMatrix: { value: null },
     uTime: { value: 0 },
-    uBlue: { value: new THREE.Color(PUDDLE_BLUE) },
+    uBlue: { value: new THREE.Color(0x46708c) },     // the mirror's own tint, for the reflection part
     uSky: { value: new THREE.Color(SET.skyMid) },
     uCloud: { value: new THREE.Color(0xf6fcff) },
     uSun: { value: new THREE.Color(SET.skySun) },
@@ -3618,7 +3820,7 @@ const puddleShader = {
   `,
   fragmentShader: /* glsl */`
     uniform sampler2D tDiffuse;
-    uniform float uTime, uFogNear, uFogFar, uOpacity;
+    uniform float uTime, uFogNear, uFogFar, uOpacity, uSheenLo, uSheenHi;
     uniform vec3 uBlue, uSky, uCloud, uSun, uSunDir, uFogColor;
     varying vec4 vReflect;
     varying vec2 vUv;
@@ -3691,203 +3893,7 @@ const puddleShader = {
   `
 };
 
-/* A flat sheet over a road that is cresting can dip into its own tarmac at
-   the ends. The plate keeps the grade and the heading of the road, then rises
-   just enough that its whole footprint — corners included — stays clear. On
-   straight road that is the 0.015 m the brief asks for and nothing more. */
-const _puddleProbe = new THREE.Vector3();
-const _puddleRay = new THREE.Raycaster();
-const _puddleDown = new THREE.Vector3(0, -1, 0);
-let _puddleRoad = null;
-
-function liftPlateOverCurve(mesh, a, b, tan) {
-  const slope = tan.y / Math.max(1e-4, Math.hypot(tan.x, tan.z));
-
-  /* 1. the road under the plate, sampled along its own heading */
-  let deficit = 0;
-  for (let i = 0; i <= 20; i++) {
-    const station = a + (b - a) * (i / 20);
-    const road = getTrackPoint(station, 0, _puddleProbe);
-    const plate = mesh.position.y + slope * (station - (a + b) * 0.5);
-    deficit = Math.max(deficit, road.y + PUDDLE.lift - plate);
-  }
-  mesh.position.y += Math.max(0, deficit);
-  mesh.updateMatrixWorld(true);
-
-  /* 2. the corners: the road curves sideways too, so check the real surface */
-  if (!_puddleRoad) {
-    _puddleRoad = GAME.refs.road || null;
-    if (_puddleRoad) _puddleRoad.updateMatrixWorld(true);
-  }
-  if (!_puddleRoad) return;
-  for (let pass = 0; pass < 3; pass++) {
-    /* how far the lowest corner still has to rise to clear the tarmac */
-    let deficit = 0;
-    for (let i = 0; i <= 6; i++) {
-      const along = -0.46 + (0.92 * i) / 6;
-      for (let j = 0; j <= 4; j++) {
-        const across = -0.46 + (0.92 * j) / 4;
-        _puddleProbe.set(across * PUDDLE.width, 0.05, along * (b - a)).applyMatrix4(mesh.matrixWorld);
-        _puddleRay.set(_puddleProbe, _puddleDown);
-        const hit = _puddleRay.intersectObject(_puddleRoad, false);
-        if (!hit.length) continue;
-        deficit = Math.max(deficit, hit[0].point.y + PUDDLE.lift - (_puddleProbe.y - 0.05));
-      }
-    }
-    if (deficit <= 1e-4) break;
-    mesh.position.y += deficit;
-    mesh.updateMatrixWorld(true);
-  }
-}
-
-(function buildPuddles() {
-  const group = new THREE.Group();
-  group.name = 'wet-road';
-  group.renderOrder = 2;
-  scene.add(group);
-  WET.group = group;
-
-  const geo = new THREE.PlaneGeometry(PUDDLE.width, PUDDLE.length);
-  geo.rotateX(-Math.PI / 2);                  // lie flat: width on X, length on Z
-  PUDDLE.geometry = geo;
-
-  const mid = new THREE.Vector3();
-  const tan = new THREE.Vector3();
-
-  for (const iv of WET.intervals) {
-    for (let a = iv.start; a < iv.end - 0.4; a += PUDDLE.length) {
-      const b = Math.min(iv.end, a + PUDDLE.length);
-      const centre = (a + b) * 0.5;
-      getTrackPoint(centre, 0, mid);
-      getTrackTangent(centre, tan);
-
-      const mesh = new THREE.Mesh(geo, wetMaterial);
-      mesh.name = 'puddle-' + a.toFixed(0);
-      mesh.position.set(mid.x, mid.y + PUDDLE.lift, mid.z);
-      mesh.rotation.order = 'YXZ';
-      mesh.rotation.y = Math.atan2(tan.x, tan.z);           // yaw with the road
-      mesh.rotation.x = -Math.asin(clamp(tan.y, -1, 1));    // pitch with its grade
-      mesh.scale.set(1, 1, (b - a) / PUDDLE.length);
-      mesh.updateMatrixWorld(true);
-      liftPlateOverCurve(mesh, a, b, tan);
-      mesh.renderOrder = 2;
-      mesh.frustumCulled = false;
-      group.add(mesh);
-      WET.meshes.push(mesh);
-
-      PUDDLE.plates.push({
-        start: a, end: b, centre, length: b - a,
-        mesh,
-        reflector: null,
-        live: false
-      });
-    }
-  }
-
-  /* the four live mirrors — they migrate to whichever plates are nearest */
-  for (let i = 0; i < PUDDLE.near; i++) {
-    const r = new Reflector(geo, {
-      clipBias: 0.0035,
-      textureWidth: 512,
-      textureHeight: 512,
-      color: PUDDLE_BLUE,
-      shader: puddleShader
-    });
-    r.name = 'mirror-' + i;
-    r.rotation.order = 'YXZ';
-    r.renderOrder = 2;
-    r.visible = false;
-    /* culled normally: a mirror the camera cannot see is not re-rendered,
-       so the four plates usually cost two passes, not four */
-    r.frustumCulled = true;
-    r.userData.plate = null;
-    r.material.transparent = true;      // soft edges, never a hard cut
-    r.material.depthWrite = false;
-    r.material.polygonOffset = true;
-    r.material.polygonOffsetFactor = -4;
-    r.material.polygonOffsetUnits = -8;
-
-    /* one mirror at a time: while a reflector draws the scene it must not
-       find the other three doing the same, or four mirrors become twenty.
-       The frame's shadow maps are already current, so the mirror pass just
-       reuses them instead of re-rendering the whole hill in shadow. */
-    const draw = r.onBeforeRender;
-    r.onBeforeRender = function (renderer, scene2, cam2, geo2, mat2, group2) {
-      const was = PUDDLE.reflectors.map((o) => o.visible);
-      for (const o of PUDDLE.reflectors) if (o !== r) o.visible = false;
-      const shadows = renderer.shadowMap;
-      const auto = shadows ? shadows.autoUpdate : null;
-      if (shadows) shadows.autoUpdate = false;
-      draw.call(this, renderer, scene2, cam2, geo2, mat2, group2);
-      if (shadows) shadows.autoUpdate = auto;
-      for (let k = 0; k < PUDDLE.reflectors.length; k++) {
-        if (PUDDLE.reflectors[k] !== r) PUDDLE.reflectors[k].visible = was[k];
-      }
-    };
-
-    scene.add(r);
-    PUDDLE.reflectors.push(r);
-  }
-
-})();
-
-/* --- which four plates are mirrors this frame ----------------------- */
-WET.update = function (distance) {
-  const plates = PUDDLE.plates;
-  const candidates = [];
-  for (let i = 0; i < plates.length; i++) {
-    const p = plates[i];
-    if (p.end < distance - PUDDLE.nearRange) continue;
-    if (p.start > distance + PUDDLE.nearRange) break;
-    candidates.push(p);
-  }
-  candidates.sort((a, b) => Math.abs(a.centre - distance) - Math.abs(b.centre - distance));
-  const winners = candidates.slice(0, PUDDLE.near);
-
-  for (const p of plates) {
-    const live = winners.indexOf(p) !== -1;
-    if (p.live !== live) {
-      p.live = live;
-      p.mesh.visible = !live;                 // the mirror draws instead
-    }
-  }
-
-  for (let i = 0; i < PUDDLE.reflectors.length; i++) {
-    const r = PUDDLE.reflectors[i];
-    const p = winners[i];
-    if (!p) { r.visible = false; r.userData.plate = null; continue; }
-    if (r.userData.plate !== p) {
-      r.userData.plate = p;
-      r.position.copy(p.mesh.position);
-      r.rotation.copy(p.mesh.rotation);
-      r.scale.copy(p.mesh.scale);
-      r.updateMatrixWorld(true);
-      p.reflector = r;
-    }
-    r.visible = true;
-  }
-
-  WET.liveUnderPlayer = winners.some((p) => distance >= p.start - 0.6 && distance <= p.end + 0.6);
-  return winners.length;
-};
-
-/* choose the first four before the first frame is drawn */
-WET.update(0);
-
-/* --- the ripples run on the same clock as everything else ------------ */
-WET.tick = function (time) {
-  if (WET.uniforms) WET.uniforms.uTime.value = time;
-  for (let i = 0; i < PUDDLE.reflectors.length; i++) {
-    const u = PUDDLE.reflectors[i].material.uniforms;
-    if (u && u.uTime) u.uTime.value = time;
-  }
-};
-
-console.log(
-  '[wet] ' + WET.intervals.length + ' puddles · ' + PUDDLE.plates.length + ' plates of ' +
-  PUDDLE.length + ' m × ' + PUDDLE.width + ' m · ' + PUDDLE.near + ' live mirrors · ' +
-  (WET.coverage / TRACK.length * 100).toFixed(1) + ' % of the stage is water'
-);
+WET.mirrorShader = puddleShader;   // unattached, for the reflection part
 
 /* --- 4. mirrored copy rig for the player (Part 8) -------------------
    Children live in world coordinates; the whole group is flipped about
@@ -3943,7 +3949,11 @@ const REFLECT = {
      down — otherwise she would be doubled in the puddle. */
   update(distance, roadY) {
     this.setPlane(roadY);
-    this.group.visible = this.enabled && WET.isWetAt(distance) && !WET.liveUnderPlayer;
+    /* Part 5 is the shape of the water, not its face: WET.reflections is off,
+       so neither the painted mirror copies nor the add-on's mirrors draw until
+       the reflection part switches them on. */
+    this.group.visible = this.enabled && WET.reflections === true &&
+      WET.isWetAt(distance) && !WET.liveUnderPlayer;
   }
 };
 REFLECT.group.scale.set(1, -1, 1);
@@ -3953,10 +3963,9 @@ scene.add(REFLECT.group);
 GAME.refs.reflections = REFLECT;
 
 console.log(
-  '[wet] the rhythm: ' + WET.intervals.slice(0, 4).map(iv => iv.start.toFixed(0) + '-' + iv.end.toFixed(0)).join(' ') +
-  ' … · ' + WET.dryGaps.filter(g => g.length >= 50).length + ' long dry stretches · ' +
-  (WET.coverage).toFixed(0) + ' m wet of ' + TRACK.length.toFixed(0) + ' m (' +
-  (WET.coverage / TRACK.length * 100).toFixed(1) + ' %)'
+  '[wet] the opening: ' + WET.intervals.slice(0, 4).map(iv => iv.start.toFixed(0) + '-' + iv.end.toFixed(0)).join(' ') +
+  ' … · ' + (WET.coverageFrac300 * 100).toFixed(1) + ' % of the carriageway wet in the first 300 m · ' +
+  WET.meshes.length + ' ribbons on ' + PUDDLE.plates.length + ' stretches · no reflection yet'
 );
 
 /* ---------------------------------------------------------------------
