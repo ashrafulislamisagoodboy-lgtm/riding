@@ -1,1 +1,115 @@
-# riding
+# Coastal Downhill
+
+A downhill longboard race on a coastal road, in one HTML file and three thousand
+lines of three.js. You ride a long sweeping descent against Ren — she takes the
+racing line, you take whatever the road will give you — past roadworks, cones,
+puddles, guardrails, telegraph poles and the sea.
+
+Open `index.html` from any static server. There is no build step; three.js comes
+from a CDN through an import map, and everything else is in the file.
+
+```
+python3 -m http.server 8000     # then http://localhost:8000
+```
+
+## Controls
+
+| Key | |
+| --- | --- |
+| ↑ / W | push — the only way to go faster |
+| ← → / A D | carve left and right |
+| Space | hop |
+| Shift / ↓ | tuck or skid |
+| M | sound on/off |
+| F | fullscreen |
+| Esc | pause |
+
+## Screenshot mode
+
+Every comparison still in this project is taken from a fixed frame, so two
+screenshots of the same URL are the same picture:
+
+| URL | |
+| --- | --- |
+| `index.html?shot=start` | the start line |
+| `index.html?shot=8s` | 8.00 s in — 134.88 m, 87.6 km/h, Ren 20.26 m up the road |
+| `index.html?shot=16s` | 16.00 s in — 352.45 m, 101.0 km/h, Ren 15.52 m ahead, on the inside |
+| `&hud=0` | hide the HUD as well |
+| `&assets=0` | skip the asset fetch |
+
+Screenshot mode hides the menu, the roads sheet, the results card and the boot
+curtain, seats her and Ren at the recorded distances, snaps the chase camera to
+its rig instead of easing into it, paints the HUD once with those numbers, and
+then freezes the simulation: `update()` returns immediately, so the clock, the
+speed, the spray, the traffic and the camera all stand still. The traffic is
+nudged clear of the lens first — a comparison frame may not have a car sitting
+inside the camera.
+
+## Assets
+
+`assets/` holds everything the game loads over the network:
+
+```
+assets/manifest.json          what to load, with byte counts and SHA-256
+assets/textures/*.png         two seamless 1024² ground textures
+assets/models/crate.glb       a glTF 2.0 crate for the verge
+assets/LICENSES.md            provenance and license for every file
+```
+
+`tools/make_assets.mjs` writes all of it, deterministically, with no
+dependencies: `node tools/make_assets.mjs` repaints the grass and the tarmac
+from noise and brush stamps, builds the crate as a binary glTF with its timber
+texture packed into the buffer, and rewrites the manifest with fresh hashes. Run
+it twice and you get byte-identical files. Everything in the folder is dedicated
+CC0-1.0; `assets/LICENSES.md` says so file by file and explains what to do when
+someone adds the first third-party model.
+
+The game loads it in the background while you are already riding, reports
+progress in the boot curtain's bar, and swaps the big files in where the
+procedural ones were serving. If a file is missing, blocked, or the page was
+opened from `file://`, the pipeline says so in the console (`GAME.assets`) and
+every item falls back:
+
+| asset | stand-in |
+| --- | --- |
+| `grass_1024.png` | the 512² painted canvas tile |
+| `asphalt_1024.png` | the 512² painted canvas tile |
+| `crate.glb` | a crate built in the scene graph out of the same timber tints |
+
+## The palette
+
+Part 2 of 20 replaced the acid neon green and the flat baby blue with a coast
+that reads like a summer afternoon:
+
+| | |
+| --- | --- |
+| grass | `#58b368`, light `#6abf78`, shade `#3f8c55` |
+| tarmac | `#30363f` |
+| ocean | `#1fb6c9` at the sand, `#0e6f8a` offshore |
+| sky | zenith `#0b6fe0`, mid `#35a7ff`, horizon `#c9efff` |
+| haze | `#cbe8f8`, from 130 m to 620 m |
+| sun | `#fff0d4` at 2.05, 66° up, over her left shoulder |
+| fill | hemisphere `#c8e4f7` over `#4f9b60` at 2.35 |
+
+The sun stands at 66°, so a one-metre object throws a 45 cm shadow, and the
+shadow camera is a tight box that follows her rather than a map stretched to the
+horizon — short shadows, no long black streaks. Every body that touches the
+tarmac (her board, the tyres) gets a soft contact gradient underneath, so
+nothing looks like it is hovering. The hillside's vertex tints sit within ten
+percent of neutral, which was the actual cause of the neon: a shade patch that
+crushed blue in a green re-saturates everything it multiplies.
+
+## Checking it
+
+The `harness/` folder next to this repository holds a jsdom-based suite that
+imports the game, drives it, and asserts against the live scene graph — the
+lights, the fog object, the sky uniforms, the shadow camera, the spline
+positions, the HUD text. Latest run:
+
+```
+s1check   78 checks   screenshot mode, the frozen frame, the asset pipeline
+s2check   59 checks   palette, lights, shadows, fog, the inks
+```
+
+plus the part suites from earlier work (`gfx`, `g2`–`g8`, `car`, `ren`, `hud`,
+`prop`, `veg`, `wet`, `sound`, `trick`, …), all green.

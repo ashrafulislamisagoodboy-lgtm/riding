@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "name": "coastal-downhill",
+  "generated": "2026-12-29",
+  "generator": "tools/make_assets.mjs",
+  "note": "Every file listed here is authored in this repository and dedicated CC0-1.0. Load it with ?assets=1 (default on) — the game falls back to its own procedural textures and a hand-built crate if any file is missing.",
+  "items": [
+    {
+      "id": "grass",
+      "kind": "texture",
+      "url": "textures/grass_1024.png",
+      "bytes": 1559974,
+      "sha256": "dced4ac59fbe961bd453ac7efa0a9241c9389336a27ad0fe2900f6f08201bd76",
+      "license": "CC0-1.0",
+      "author": "in-repo — tools/make_assets.mjs",
+      "use": "terrain albedo (replaces the 512² canvas tile at run time)",
+      "fallback": "makeGrassTexture() — the painted canvas tile"
+    },
+    {
+      "id": "asphalt",
+      "kind": "texture",
+      "url": "textures/asphalt_1024.png",
+      "bytes": 1333166,
+      "sha256": "a85b8a27bbffdef793bdc4800e31faa16df40380b7777d94e3dcbda9add22f0f",
+      "license": "CC0-1.0",
+      "author": "in-repo — tools/make_assets.mjs",
+      "use": "road albedo (replaces the 512² canvas tile at run time)",
+      "fallback": "makeAsphaltTexture() — the painted canvas tile"
+    },
+    {
+      "id": "crate",
+      "kind": "model",
+      "url": "models/crate.glb",
+      "bytes": 120444,
+      "sha256": "f4e5479061129cd02ecda5b63e796fc734e02b8b3b44aa7a98ac3afc9d27cc17",
+      "license": "CC0-1.0",
+      "author": "in-repo — tools/make_assets.mjs",
+      "use": "roadworks crate standing on the verge",
+      "fallback": "buildCrateFallback() — a textured crate built in the scene graph"
+    }
+  ]
+}

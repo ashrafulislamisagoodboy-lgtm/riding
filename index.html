@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 28</title>
+<title>Coastal Downhill — Part 1 of 20</title>
 <style>
   html, body {
     margin: 0;
@@ -50,6 +50,37 @@
     pointer-events: none;
   }
   #boot.hidden { opacity: 0; }
+  /* Part 1: the boot curtain carries the asset progress bar */
+  #boot span { display: block; }
+  #boot-bar {
+    display: block;
+    margin: 14px auto 0;
+    width: 168px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(234, 247, 255, .22);
+    overflow: hidden;
+  }
+  #boot-bar b {
+    display: block;
+    width: 0%;
+    height: 100%;
+    border-radius: 2px;
+    background: #eaf7ff;
+    transition: width .18s ease;
+  }
+  /* Part 1: screenshot mode — no menus, no cards, just the frame */
+  body.shot-mode #start-screen,
+  body.shot-mode #roads,
+  body.shot-mode #results,
+  body.shot-mode #pause-menu,
+  body.shot-mode #boot,
+  body.shot-mode #hint-chip { display: none !important; }
+  /* …and with &hud=0, not even the HUD */
+  body.shot-mode.no-hud #hud-root,
+  body.shot-mode.no-hud #wind-streaks,
+  body.shot-mode.no-hud #score-popups,
+  body.shot-mode.no-hud #touch-controls { display: none !important; }
   #err {
     position: fixed;
     left: 12px;
@@ -79,7 +110,7 @@
 <body>
 <canvas id="scene"></canvas>
 <div id="vignette"></div>
-<div id="boot"><span>COASTAL DOWNHILL</span></div>
+<div id="boot"><span>COASTAL DOWNHILL</span><i id="boot-bar"><b></b></i></div>
 <div id="err"></div>
 
 <script type="module">
@@ -88,6 +119,11 @@ import * as THREE from 'three';
    camera into a texture, so the water shows the sky, the clouds, the trees,
    the poles and her — not a painted-on gradient. */
 import { Reflector } from 'three/addons/objects/Reflector.js';
+/* Part 1: the asset pipeline. Models arrive as glTF 2.0 binaries through the
+   stock loader; textures through the stock texture loader. Both are fed from
+   assets/manifest.json, and both have a procedural stand-in, so the game is
+   playable with the folder deleted. */
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 /* =====================================================================
    COASTAL DOWNHILL — PART 1: WORLD FOUNDATION
@@ -141,17 +177,20 @@ const GAME = {
     fov: 44,                 // G2: vertical, matching the chase lens at 16:9
     near: 0.1,
     far: 30000,
-    // lighting — G1: a high warm sun over a strong cool sky fill
-    sunDirection: { x: -0.362, y: 0.86, z: -0.357 }, // high (59°), in front and over her left shoulder; downhill runs toward -z
-    sunColor: 0xfff1d2,                              // warm, but not orange
-    sunIntensity: 2.20,
-    hemiSky: 0xbfe3ff,                               // the sky half of the bounce
-    hemiGround: 0x79c850,                            // grass bouncing back up
-    hemiIntensity: 3.0,
-    // atmosphere — G1: linear haze, light blue, 140 m to 700 m
-    fogColor: 0xa9dcff,
-    fogNear: 140,
-    fogFar: 700,
+    // lighting — Part 2: a warm sun at 66°, high enough that every shadow
+    // it throws is short, over a soft cool hemisphere fill so the shade it
+    // makes is blue-grey rather than black
+    sunDirection: { x: -0.30, y: 0.912, z: -0.28 },  // 66° up, over her left shoulder
+    sunColor: 0xfff0d4,                              // warm, but not orange
+    sunIntensity: 2.05,
+    hemiSky: 0xc8e4f7,                               // the sky half of the bounce
+    hemiGround: 0x4f9b60,                            // the grass bouncing back up: the same muted green it is painted
+    hemiIntensity: 2.35,
+    // atmosphere — Part 2: light blue haze the same hue as the horizon, so
+    // the far hills dissolve into the sky instead of into a grey band
+    fogColor: 0xcbe8f8,
+    fogNear: 130,
+    fogFar: 620,
     fogDensity: 0.00055,                             // kept for older shaders
     shadowRadius: 3.5,
     // sky palette — G4: zenith, summer mid, pale horizon, nothing else
@@ -821,10 +860,49 @@ function canvasTexture(w, h, draw) {
   return tex;
 }
 
+/* ---------------------------------------------------------------------
+   Part 2 — CONTACT SHADOWS
+   The sun's shadow map is soft but coarse (about 3.7 cm a texel) and it
+   gives up at the edge of its box, so a board or a tyre can still look
+   like it is hovering. Every body that touches the tarmac therefore gets
+   its own soft, gradient-edged darkening: one texture, one quad, no hard
+   black rim anywhere.
+   ------------------------------------------------------------------ */
+function makeContactShadowTexture() {
+  return canvasTexture(128, 128, (g, W, H) => {
+    const grd = g.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, W * 0.5);
+    grd.addColorStop(0.00, 'rgba(0,0,0,0.62)');
+    grd.addColorStop(0.38, 'rgba(0,0,0,0.40)');
+    grd.addColorStop(0.66, 'rgba(0,0,0,0.17)');
+    grd.addColorStop(0.86, 'rgba(0,0,0,0.05)');
+    grd.addColorStop(1.00, 'rgba(0,0,0,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+  });
+}
+const CONTACT_TEX = makeContactShadowTexture();
+GAME.refs.contactTexture = CONTACT_TEX;
+function makeContactShadow(width, depth, opacity) {
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({
+      map: CONTACT_TEX, color: 0x000000, transparent: true,
+      opacity: opacity === undefined ? 0.34 : opacity,
+      depthWrite: false, fog: true
+    })
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.scale.set(width, depth, 1);
+  mesh.renderOrder = 2;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
 function makeAsphaltTexture() {
   return canvasTexture(512, 512, (g, W, H) => {
-    /* G2: blue grey tarmac — #343a42, cool in every channel */
-    g.fillStyle = '#343a42';
+    /* Part 2: blue grey tarmac — #30363f, cool in every channel */
+    g.fillStyle = '#30363f';
     g.fillRect(0, 0, W, H);
 
     // fine aggregate
@@ -1153,17 +1231,19 @@ function fbm2(x, y, oct) {
 /* ---------------------------------------------------------------------
    5b. PAINTERLY TEXTURES (canvas, flat colours, brushy detail)
    ------------------------------------------------------------------ */
-/* G5: the grass itself — painted, not a swatch. Base #69c93f, light
-   patches #8fdc55, shadow patches #3f9e3d, laid on in broad wedges and
-   then brushed with thousands of short strokes, so no pixel of it is a
-   flat neon green. Wrapped on both axes, so the tile is seamless. */
+/* Part 2: the grass itself — painted, not a swatch. Base #58b368, light
+   patches #6abf78, shadow patches #3f8c55, laid on in broad wedges and
+   then brushed with thousands of short strokes. The acid green and its
+   yellow glow that used to be here are gone; these sit in the same family
+   as the modelled green of the hills, blue in every channel.
+   Wrapped on both axes, so the tile is seamless. */
 const GRASS_INK = {
-  base: '#69c93f',
-  light: '#8fdc55',
-  shade: '#3f9e3d',
-  lighter: 'rgba(163,236,104,',
-  deeper: 'rgba(52,138,52,',
-  glow: 'rgba(214,255,150,'
+  base: '#58b368',
+  light: '#6abf78',
+  shade: '#3f8c55',
+  lighter: 'rgba(106,191,120,',
+  deeper: 'rgba(63,140,85,',
+  glow: 'rgba(150,205,150,'
 };
 function makeGrassTexture() {
   return canvasTexture(512, 512, (g, W, H) => {
@@ -1183,8 +1263,8 @@ function makeGrassTexture() {
         }
       }
     };
-    const LIGHT = '143,220,85';       // #8fdc55
-    const SHADE = '63,158,61';        // #3f9e3d
+    const LIGHT = '106,191,120';      // #6abf78
+    const SHADE = '63,140,85';        // #3f8c55
 
     /* 1. the broad colour patches, painted big so the ground has weather */
     for (let i = 0; i < 18; i++) blob(trackRng() * W, trackRng() * H, 80 + trackRng() * 120, LIGHT, 0.34 + trackRng() * 0.26);
@@ -1206,9 +1286,9 @@ function makeGrassTexture() {
         }
       }
     };
-    const LIGHTER = '163,236,104';
-    const DEEPER = '52,138,52';
-    const GLOW = '204,250,140';
+    const LIGHTER = '106,191,120';
+    const DEEPER = '63,140,85';
+    const GLOW = '150,205,150';
 
     /* 2. short, fat strokes: the brush loading up with paint */
     for (let i = 0; i < 260; i++) {
@@ -1410,15 +1490,19 @@ function buildTerrain() {
   const apronArr = new Float32Array(n * n);
   const indices = new Uint32Array(div * div * 6);
 
-  /* G5: the canvas texture now carries the painted green (#69c93f with
-     #8fdc55 and #3f9e3d patches), so these tints only lift or shade it —
-     a sunlit patch, a shaded patch, the sand edge and the sea bed. */
-  const sunPatch = new THREE.Color(0xfff3c8);      // warm light on a hilltop
-  const lightPatch = new THREE.Color(0xf4ffd2);
-  const shadePatch = new THREE.Color(0xa9c98a);    // deeper green in a hollow
+  /* G5: the canvas texture carries the painted green, so these tints only
+     lift or shade it — a sunlit patch, a shaded patch, the sand edge and
+     the sea bed. */
+  /* Part 2: these are multipliers on the grass tile, so they carry the
+     tone of the whole hillside. The old shade patch multiplied blue down by
+     a third, which re-saturated everything the ink had just calmed; all
+     three now sit close to neutral and only lift or dip. */
+  const sunPatch = new THREE.Color(0xfff6df);      // warm light on a hilltop
+  const lightPatch = new THREE.Color(0xf4f6ea);
+  const shadePatch = new THREE.Color(0xd6dcd2);    // deeper green in a hollow
   const sandCol = new THREE.Color(0xf6ecc6);
   const wetSand = new THREE.Color(0xe0d3a8);
-  const bedCol = new THREE.Color(0x2f7fb0);
+  const bedCol = new THREE.Color(0x14788f);      // Part 2: the same teal the sea is
   const tint = new THREE.Color();
   const FALLOFF2 = 38 * 38;    // wide enough to blend two legs of a hairpin
 
@@ -1490,7 +1574,7 @@ function buildTerrain() {
       tint.lerp(bedCol, smoothstep(-0.4, -3.5, h));
       /* the tint carries the colour; this only lifts or dips it a little,
          so the ground never goes blotchy or dark */
-      const lift = 0.94 + 0.12 * patch;
+      const lift = 1.12 + 0.05 * patch;
       colors[k * 3] = tint.r * lift;
       colors[k * 3 + 1] = tint.g * lift;
       colors[k * 3 + 2] = tint.b * lift;
@@ -1657,8 +1741,8 @@ LAND.coast = COAST;
     uCoast: { value: COAST.texture },
     uCoastMin: { value: new THREE.Vector2(COAST.minX, COAST.minZ) },
     uCoastSpan: { value: COAST.span },
-    uShore: { value: new THREE.Color(0x37c8d8) },     // G5: turquoise at the sand
-    uDeep: { value: new THREE.Color(0x1477c8) },      // …and deep blue out at sea
+    uShore: { value: new THREE.Color(0x1fb6c9) },     // Part 2: turquoise at the sand
+    uDeep: { value: new THREE.Color(0x0e6f8a) },      // …and deep teal out at sea
     uFoamColor: { value: new THREE.Color(0xffffff) },
     uSunColor: { value: new THREE.Color(0xfff6d8) },
     uFogColor: { value: new THREE.Color(SET.fogColor) },
@@ -1987,9 +2071,11 @@ function makeLeafBallGeometry(seed, wSeg = 12, hSeg = 8) {
    sunlit on top. Every foliage vertex takes its colour from where it
    sits between the foot of the crown and its tip, so each tree shows
    the same layered shading. */
-const LEAF_TOP = new THREE.Color(0x7ed957);
-const LEAF_MID = new THREE.Color(0x43b84a);
-const LEAF_BOT = new THREE.Color(0x247a3a);
+/* Part 2: the same three-band structure, pulled out of the neon — the
+   palest band was #7ed957, which read as acid against the pale sky. */
+const LEAF_TOP = new THREE.Color(0x74bf5c);
+const LEAF_MID = new THREE.Color(0x47964b);
+const LEAF_BOT = new THREE.Color(0x276b3a);
 const _band = new THREE.Color();
 function leafBand(t) {
   if (t <= 0.5) _band.copy(LEAF_BOT).lerp(LEAF_MID, smoothstep(0, 0.5, t));
@@ -2141,9 +2227,9 @@ function buildBushGeometry() {
 function buildTuftGeometry() {
   const b = vegBuilder();
   const rnd = mulberry32(0x4C1B);
-  const rootC = new THREE.Color(0x2b7a36);
-  const midC = new THREE.Color(0x4aa845);
-  const tipC = new THREE.Color(0x7cc95e);
+  const rootC = new THREE.Color(0x2f6b3c);
+  const midC = new THREE.Color(0x46964f);
+  const tipC = new THREE.Color(0x6cb96d);
   for (let i = 0; i < 8; i++) {
     const ang = i * 0.8 + rnd() * 0.55;
     const h = 0.26 + rnd() * 0.22;
@@ -4244,6 +4330,17 @@ PLAYER.parts = {};
      the head still needs aiming, because it is the one joint that has
      to look somewhere in particular. */
   PLAYER.stance = STANCE;
+
+  /* Part 2: her own contact shadow, laid on the road under the deck. It
+     lives in the scene, not in her group, so it stays on the tarmac when
+     she pops an ollie — and thins as the gap opens. */
+  {
+    const contact = makeContactShadow(1.34, 0.74, 0.42);
+    contact.name = 'player-contact-shadow';
+    scene.add(contact);
+    PLAYER.contact = contact;
+  }
+
   rider.parts.head.rotation.set(STANCE.headPitch, STANCE.headYaw, 0);
   rider.parts.torso.rotation.x = 0.10;      // weight a touch forward
 
@@ -4744,6 +4841,20 @@ function stepRide(dt) {
   GAME.player.distance = RACE.distance;
   GAME.player.speed = RACE.speed;
   GAME.player.lateralOffset = RACE.lateral;
+
+  /* Part 2: the contact shadow stays on the tarmac, and thins out as she
+     leaves it, so a hop reads as air under the deck rather than a smear */
+  if (PLAYER.contact) {
+    const lift = clamp01(RACE.hop / 1.10);
+    PLAYER.contact.position.set(
+      playerGroup.position.x,
+      playerGroup.position.y - RACE.hop + 0.018,
+      playerGroup.position.z
+    );
+    PLAYER.contact.rotation.set(-Math.PI / 2, 0, playerGroup.rotation.y);
+    PLAYER.contact.scale.set(1.34 + 0.34 * lift, 0.74 + 0.22 * lift, 1);
+    PLAYER.contact.material.opacity = 0.42 * (1 - 0.62 * lift);
+  }
 
   /* --- the sun's shadow box rides with her --------------------------- */
   sun.target.position.copy(playerGroup.position);
@@ -5666,12 +5777,11 @@ function addLights(root, o) {
   root.add(pMesh(new THREE.BoxGeometry(o.wid * 0.60, 0.14, 0.07), CMAT.trim, 0, o.lampY - 0.24, o.back));
 }
 
-/* the soft shadow a car leaves on the tarmac, on top of the sun's own */
+/* the soft shadow a car leaves on the tarmac, on top of the sun's own.
+   Part 2: a gradient-edged quad rather than a hard black disc, so the sill
+   of the car melts into the road instead of sitting on a black outline. */
 function addCarShadow(root, len, wid) {
-  const shape = roundedDeckShape(wid * 0.54, len * 0.55, Math.min(wid, len) * 0.22);
-  const g = new THREE.ShapeGeometry(shape, 10);
-  g.rotateX(-Math.PI / 2);
-  const m = new THREE.Mesh(g, CMAT.blob);
+  const m = makeContactShadow(wid * 1.14, len * 1.02, 0.34);
   m.position.y = 0.02;
   m.renderOrder = 2;
   m.castShadow = false;
@@ -9686,6 +9796,10 @@ console.log(
    6. UPDATE + RENDER LOOP
    ------------------------------------------------------------------ */
 function update(dt) {
+  /* Part 1: a screenshot frame is frozen. Nothing advances, nothing eases,
+     nothing drifts — the frame is the same on the tenth reload as the first. */
+  if (GAME.shot && GAME.shot.frozen) return;
+
   /* Part 18: the pause button in the corner stops the world, not the frame */
   if (HUD_STATE.paused) {
     stepSound();                   // Part 19: the beds duck to nothing
@@ -9746,6 +9860,420 @@ function update(dt) {
   }
 }
 
+/* =====================================================================
+   PART 1 — THE ASSET PIPELINE
+   ---------------------------------------------------------------------
+   assets/manifest.json lists what the game would like to load: two 1024²
+   ground textures and one glTF crate. They are fetched in parallel, they
+   report progress into the boot curtain, and every one of them has a
+   procedural stand-in, so a missing folder, a blocked request or a page
+   opened from file:// changes nothing about how the game plays or looks —
+   it just keeps the 512² canvas tiles and the hand-built crate.
+
+   Nothing here is on the critical path: the world is already built and
+   playable before the first byte arrives.
+   ------------------------------------------------------------------ */
+const ASSETS = {
+  base: 'assets/',
+  manifestUrl: 'assets/manifest.json',
+  state: 'idle',            // idle | loading | ready | fallback
+  manifest: null,
+  items: {},                // id -> { …manifest entry, state }
+  textures: {},             // id -> THREE.Texture
+  models: {},               // id -> THREE.Object3D
+  loaded: 0,
+  total: 0,
+  progress: 0,
+  failed: [],
+  applied: [],
+  placed: [],
+  error: null,
+  done: false
+};
+GAME.assets = ASSETS;
+
+function bootBar(label, frac) {
+  const boot = document.getElementById('boot');
+  if (!boot) return;
+  const bar = boot.querySelector('#boot-bar b');
+  const tag = boot.querySelector('span');
+  if (bar) bar.style.width = Math.round(clamp(frac, 0, 1) * 100) + '%';
+  if (tag && label) tag.textContent = label;
+}
+
+function assetUrl(rel) {
+  const path = ASSETS.base + rel;
+  try {
+    if (document.baseURI) return new URL(path, document.baseURI).href;
+  } catch (err) { /* a page with no base still gets the relative path */ }
+  return path;
+}
+
+/* --- the three stand-ins, built before anything is fetched ----------- */
+function buildCrateFallback() {
+  /* thirteen boxes of timber, the same proportions the GLB uses, in the
+     same four browns — a crate you would not mind leaving on a verge */
+  const b = vegBuilder();
+  const dark = new THREE.Color(0x69472a);
+  const mid = new THREE.Color(0x8a6239);
+  const light = new THREE.Color(0xa8794b);
+  const W = 0.92, T = 0.055, H = 0.86;
+  const board = (sx, sy, sz, x, y, z, col) => {
+    const g = new THREE.BoxGeometry(sx, sy, sz);
+    b.add(g, new THREE.Matrix4().makeTranslation(x, y, z), col, (c, v) => {
+      c.multiplyScalar(0.88 + 0.20 * clamp01(v.y + 0.5));
+    });
+    g.dispose();
+  };
+  board(W, H, T, 0, H / 2, W / 2 - T / 2, mid);
+  board(W, H, T, 0, H / 2, -W / 2 + T / 2, mid);
+  board(T, H, W, W / 2 - T / 2, H / 2, 0, mid);
+  board(T, H, W, -W / 2 + T / 2, H / 2, 0, dark);
+  board(W, T, W, 0, H - T / 2, 0, light);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      board(0.075, H + 0.04, 0.075, sx * (W / 2 - 0.02), H / 2, sz * (W / 2 - 0.02), dark);
+    }
+  }
+  board(W + 0.015, 0.055, W + 0.015, 0, H * 0.26, 0, light);
+  board(W + 0.015, 0.055, W + 0.015, 0, H * 0.74, 0, light);
+  /* the two diagonal braces, tipped 45° on the long faces */
+  for (const sz of [-1, 1]) {
+    const g = new THREE.BoxGeometry(W * 0.86, 0.075, 0.03);
+    const m = new THREE.Matrix4()
+      .makeTranslation(0, H / 2, sz * (W / 2 + 0.005))
+      .multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 4));
+    b.add(g, m, dark, null);
+    g.dispose();
+  }
+  const mesh = new THREE.Mesh(b.geometry(), propWood);
+  mesh.name = 'crate-fallback';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/* --- where the crates stand: beside the roadworks, right of the line -- */
+const ASSET_PROPS = [
+  { id: 'crate', at: 292, lat: 5.35, yaw: 0.34, scale: 1.00 },
+  { id: 'crate', at: 352, lat: -5.30, yaw: -0.21, scale: 0.82 },
+  { id: 'crate', at: 556, lat: 5.40, yaw: 1.15, scale: 0.92 }
+];
+
+function placeAssetModels() {
+  /* one crate per station, from the loaded GLB when there is one and from
+     the hand-built mesh when there is not — same size, same place, same
+     shadow, so the frame does not change when the network does */
+  for (const spec of ASSET_PROPS) {
+    const p = getTrackPoint(spec.at, spec.lat, new THREE.Vector3());
+    const roadY = getTrackPoint(spec.at, 0, new THREE.Vector3()).y;
+    const ground = Math.min(LAND.heightAt(p.x, p.z), shoulderTopY(roadY, spec.lat) + 0.05);
+    let obj = null;
+    const src = ASSETS.models[spec.id];
+    if (src) {
+      obj = src.clone(true);
+      obj.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+          if (o.material && o.material.map) o.material.map.colorSpace = THREE.SRGBColorSpace;
+        }
+      });
+    } else {
+      obj = buildCrateFallback();
+    }
+    obj.position.set(p.x, ground, p.z);
+    obj.rotation.y = propYaw(spec.at) + spec.yaw;
+    obj.scale.setScalar(spec.scale);
+    obj.name = 'asset-' + spec.id;
+    scene.add(obj);
+    const entry = { id: spec.id, at: spec.at, lat: spec.lat, mesh: obj,
+      source: src ? 'gltf' : 'fallback' };
+    ASSETS.placed.push(entry);
+  }
+  GAME.refs.assetProps = ASSETS.placed.map((e) => e.mesh);
+}
+
+/* --- applying a texture: the 1024² file replaces the 512² canvas ----- */
+function applyAssetTexture(id, tex) {
+  if (id === 'grass') {
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    LAND.grassTexture = tex;
+    if (LAND.terrain && LAND.terrain.material) {
+      LAND.terrain.material.map = tex;
+      LAND.terrain.material.needsUpdate = true;
+    }
+    ASSETS.applied.push('grass');
+  } else if (id === 'asphalt') {
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    roadMaterial.map = tex;
+    roadMaterial.needsUpdate = true;
+    ASSETS.applied.push('asphalt');
+  }
+}
+
+async function loadAssetItem(item) {
+  const url = assetUrl(item.url);
+  if (item.kind === 'texture') {
+    const tex = await new THREE.TextureLoader().loadAsync(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    tex.needsUpdate = true;
+    return tex;
+  }
+  if (item.kind === 'model') {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    if (!gltf || !gltf.scene || gltf.scene.children.length === 0) {
+      throw new Error('glTF carried no scene');
+    }
+    return gltf.scene;
+  }
+  throw new Error('unknown asset kind ' + item.kind);
+}
+
+async function loadAssets(options) {
+  const opt = options || {};
+  if (ASSETS.state === 'loading') return ASSETS;
+  ASSETS.state = 'loading';
+  ASSETS.error = null;
+  bootBar('LOADING ASSETS', 0.02);
+
+  const fetchImpl = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
+  if (!fetchImpl) {
+    /* no fetch in this environment (a stripped embed, an old browser, the
+       headless harness): every item falls back, and the game runs */
+    ASSETS.state = 'fallback';
+    ASSETS.error = 'fetch unavailable';
+    ASSETS.total = 0;
+    ASSETS.done = true;
+    placeAssetModels();
+    bootBar('COASTAL DOWNHILL', 1);
+    return ASSETS;
+  }
+
+  try {
+    const res = await fetchImpl(ASSETS.manifestUrl, { cache: 'no-cache' });
+    if (!res || !res.ok) throw new Error('manifest ' + (res ? res.status : 'unreachable'));
+    const manifest = await res.json();
+    ASSETS.manifest = manifest;
+    const items = (manifest && manifest.items) || [];
+    ASSETS.total = items.length;
+    if (!items.length) throw new Error('manifest lists no items');
+
+    await Promise.all(items.map(async (item) => {
+      const record = Object.assign({}, item, { state: 'loading' });
+      ASSETS.items[item.id] = record;
+      const enabled = !(opt.skip && opt.skip.indexOf(item.id) !== -1);
+      try {
+        if (!enabled) throw new Error('skipped');
+        const loaded = await loadAssetItem(item);
+        record.state = 'loaded';
+        if (item.kind === 'texture') {
+          ASSETS.textures[item.id] = loaded;
+          applyAssetTexture(item.id, loaded);
+        } else {
+          ASSETS.models[item.id] = loaded;
+        }
+      } catch (err) {
+        record.state = 'fallback';
+        record.error = String((err && err.message) || err);
+        ASSETS.failed.push(item.id);
+      }
+      ASSETS.loaded++;
+      ASSETS.progress = ASSETS.loaded / Math.max(1, ASSETS.total);
+      bootBar('LOADING ASSETS ' + ASSETS.loaded + '/' + ASSETS.total, ASSETS.progress);
+    }));
+
+    ASSETS.state = ASSETS.failed.length ? 'fallback' : 'ready';
+  } catch (err) {
+    ASSETS.state = 'fallback';
+    ASSETS.error = String((err && err.message) || err);
+  }
+
+  placeAssetModels();
+  ASSETS.done = true;
+  ASSETS.progress = 1;
+  console.log('[assets] ' + ASSETS.state +
+    ' · ' + (ASSETS.total - ASSETS.failed.length) + '/' + ASSETS.total + ' loaded' +
+    (ASSETS.failed.length ? ' · fallback: ' + ASSETS.failed.join(', ') : '') +
+    (ASSETS.error ? ' · ' + ASSETS.error : ''));
+  return ASSETS;
+}
+GAME.loadAssets = loadAssets;
+
+/* =====================================================================
+   PART 1 — SCREENSHOT MODE
+   ---------------------------------------------------------------------
+     ?shot=start   ?shot=8s   ?shot=16s        the three comparison frames
+     &hud=0                                    hide the HUD as well
+     &assets=0                                 skip the asset fetch
+
+   Each frame is a fixed, recorded state: her distance along the spline, her
+   speed, Ren's gap and line, the camera snapped to the chase rig, the HUD
+   painted once with those numbers, and then the whole simulation frozen —
+   update() returns immediately, so nothing drifts between reloads and two
+   screenshots taken a minute apart are byte-comparable.
+   ------------------------------------------------------------------ */
+const SHOT_FRAMES = {
+  /* recorded from a clean run with Up held (see harness/s1check.mjs) */
+  start: { t: 0, distance: 3.0, speed: 0, renGap: 5.0, renLateral: 0, lateral: 0 },
+  '8s': { t: 8, distance: 134.88, speed: 24.32, renGap: 20.26, renLateral: 0.41, lateral: 0 },
+  '16s': { t: 16, distance: 352.45, speed: 28.06, renGap: 15.52, renLateral: -2.77, lateral: 0 }
+};
+const SHOT = {
+  active: false,
+  frozen: false,
+  key: null,
+  frame: null,
+  hud: true,
+  frames: SHOT_FRAMES
+};
+GAME.shot = SHOT;
+
+function parseShotRequest(search) {
+  let query = null;
+  try {
+    const qs = (typeof search === 'string') ? search
+      : (window.location && window.location.search) || '';
+    query = new URLSearchParams(qs);
+  } catch (err) { return null; }
+  if (!query) return null;
+  const raw = String(query.get('shot') || '').toLowerCase();
+  if (!raw) return null;
+  const key =
+    (raw === '0' || raw === 'start') ? 'start' :
+    (raw === '8' || raw === '8s' || raw === 'eight') ? '8s' :
+    (raw === '16' || raw === '16s' || raw === 'sixteen') ? '16s' : null;
+  if (!key) return null;
+  return {
+    key,
+    hud: query.get('hud') !== '0',
+    assets: query.get('assets') !== '0'
+  };
+}
+
+function applyShot(key, options) {
+  const opt = options || {};
+  const frame = SHOT_FRAMES[key];
+  if (!frame) return null;
+
+  SHOT.active = true;
+  SHOT.key = key;
+  SHOT.frame = frame;
+  SHOT.hud = opt.hud !== false;
+  SHOT.frozen = false;
+
+  document.body.classList.add('shot-mode');
+  document.body.classList.toggle('no-hud', !SHOT.hud);
+  document.body.setAttribute('data-shot', key);
+
+  /* no menus, no cards, no courtesy chime */
+  try { startRun(); } catch (err) { LOOP.started = true; }
+  LOOP.started = true;
+  if (LOOP.ui && LOOP.ui.start) LOOP.ui.start.wrap.classList.add('hidden');
+  if (typeof openRoads === 'function') openRoads(false);
+  if (typeof hideResults === 'function') hideResults();
+  if (typeof setPaused === 'function') setPaused(false);
+  if (typeof setMuted === 'function') setMuted(true);
+
+  /* the frame itself: her place, her speed, Ren's and the traffic's */
+  for (const k in GAME.input) GAME.input[k] = false;
+  RACE.phase = 'ride';
+  RACE.t = frame.t;
+  RACE.distance = frame.distance;
+  RACE.speed = frame.speed;
+  RACE.prevSpeed = frame.speed;
+  RACE.lateral = frame.lateral || 0;
+  RACE.airborne = false;
+  RACE.hop = 0;
+  RACE.vy = 0;
+  REN.distance = frame.distance + frame.renGap;
+  REN.lateral = frame.renLateral || 0;
+  REN.speed = frame.speed;
+  REN.prevSpeed = frame.speed;
+  REN.phase = 'ride';
+  DUEL.gap = frame.renGap;
+  DUEL.renAhead = frame.renGap > 0;
+
+  /* let the eased pose channels settle at that speed, then snap everything
+     back to the recorded distances so the frame is exactly the recorded one */
+  for (let i = 0; i < 90; i++) {
+    RACE.distance = frame.distance;
+    RACE.speed = frame.speed;
+    RACE.prevSpeed = frame.speed;
+    REN.distance = frame.distance + frame.renGap;
+    REN.speed = frame.speed;
+    REN.prevSpeed = frame.speed;
+    stepRide(1 / 60);
+    stepRen(1 / 60);
+  }
+  RACE.distance = frame.distance;
+  RACE.speed = frame.speed;
+  RACE.prevSpeed = frame.speed;
+  RACE.t = frame.t;
+  REN.distance = frame.distance + frame.renGap;
+  REN.speed = frame.speed;
+  REN.prevSpeed = frame.speed;
+  DUEL.gap = frame.renGap;
+  DUEL.renAhead = frame.renGap > 0;
+
+  /* place the rest of the world at that instant */
+  PLAYER.place(frame.distance, frame.lateral || 0);
+  /* a comparison frame may not have a car sitting inside the lens: anything
+     that close is pushed clear of the camera, in the direction it is going */
+  for (const car of TRAFFIC.cars) {
+    const rel = car.distance - frame.distance;
+    if (Math.abs(rel) < 16) {
+      car.distance = frame.distance + (rel >= 0 ? 16 : -26);
+      car.prevRel = car.distance - frame.distance;
+    }
+  }
+  if (typeof stepTraffic === 'function') stepTraffic(0);
+  if (typeof stepObstacles === 'function') stepObstacles(0);
+  if (typeof stepSlide === 'function') stepSlide(0);
+  if (typeof stepJuice === 'function') stepJuice(0);
+  if (typeof WET.update === 'function') WET.update(frame.distance);
+  if (typeof renPlace === 'function') renPlace();
+
+  /* the chase rig, snapped, then the sky and the clouds around it */
+  CAM.snap = true;                       // the rig snaps instead of easing
+  if (typeof placeChaseCamera === 'function') placeChaseCamera(1 / 60);
+  camera.updateMatrixWorld(true);
+  sky.position.copy(camera.position);
+  for (let i = 0; i < skyClouds.length; i++) {
+    const c = skyClouds[i];
+    const rad = c.elev * Math.PI / 180;
+    const cosR = Math.cos(rad);
+    c.group.position.set(
+      camera.position.x + Math.cos(c.az) * cosR * c.dist,
+      camera.position.y + Math.sin(rad) * c.dist,
+      camera.position.z + Math.sin(c.az) * cosR * c.dist
+    );
+    c.group.lookAt(camera.position);
+  }
+  if (PLAYER.mirror) {
+    REFLECT.sync(playerGroup, PLAYER.mirror);
+    REFLECT.update(frame.distance, playerGroup.position.y + 0.02);
+  }
+
+  /* paint the HUD once with the frozen numbers, then stop the clock */
+  if (typeof updateSpeedLabel === 'function') updateSpeedLabel();
+  if (typeof stepHud === 'function') stepHud(0);
+  if (typeof stepScore === 'function') stepScore(0);
+  if (HUD_STATE) HUD_STATE.hintDone = true;
+  if (HUD_KEYS) HUD_KEYS.className = 'hidden';
+  const boot = document.getElementById('boot');
+  if (boot) boot.remove();
+
+  SHOT.frozen = true;
+  console.log('[shot] ' + key + ' · ' + frame.distance.toFixed(1) + ' m · ' +
+    (frame.speed * 3.6).toFixed(1) + ' km/h · Ren ' + frame.renGap.toFixed(1) + ' m ahead · frozen');
+  return SHOT;
+}
+GAME.applyShot = applyShot;
+GAME.parseShotRequest = parseShotRequest;
+
 GAME.update = update;             // so the tooling can drive a frame
 const clock = new THREE.Clock();
 let booted = false;
@@ -9760,14 +10288,30 @@ function animate() {
   update(dt);
   renderer.render(scene, camera);
 
-  if (!booted) {
+  if (!booted && (ASSETS.done || GAME.time > 2.5)) {
     booted = true;
     const boot = document.getElementById('boot');
-    boot.classList.add('hidden');
-    setTimeout(() => boot.remove(), 800);
+    if (boot) {
+      boot.classList.add('hidden');
+      setTimeout(() => { if (boot.isConnected) boot.remove(); }, 800);
+    }
   }
 }
 animate();
+
+/* Part 1: the URL decides whether this is a live game or a comparison frame */
+const SHOT_REQUEST = parseShotRequest();
+if (SHOT_REQUEST) {
+  applyShot(SHOT_REQUEST.key, { hud: SHOT_REQUEST.hud });
+}
+if (!SHOT_REQUEST || SHOT_REQUEST.assets) {
+  loadAssets().catch((err) => {
+    ASSETS.state = 'fallback';
+    ASSETS.error = String((err && err.message) || err);
+    ASSETS.done = true;
+    console.log('[assets] fallback · ' + ASSETS.error);
+  });
+}
 
 /* ---------------------------------------------------------------------
    7. RESIZE
