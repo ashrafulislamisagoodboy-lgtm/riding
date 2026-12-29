@@ -106,6 +106,30 @@ turned everything past the last headland — including the whole bay — into on
 flat pale blue; the ramp now runs to 2400 m on land and 5200 m on water, so the
 turquoise is still turquoise when you can see it.
 
+## The dry road
+
+Part 4 of 20 is the road surface, and only the road surface. Tarmac is not a
+colour, it is a material: a dark binder with stone showing through it, joints
+where the paving stopped, patches where it did not take, and paint that the
+traffic has scrubbed.
+
+| | |
+| --- | --- |
+| binder | `#30363f`, cool in every channel — red never leads blue in any tint |
+| tile | 7.6 m across the road × 15.24 m down it, painted at 1024 × 2048 |
+| texel | 7.4 mm square, on both axes, so nothing smears along the road |
+| detail | aggregate speckle, hairline and alligator cracks, cold-mix patches with saw-cut seams, polished wheel tracks, longitudinal and transverse joints, gravel spilling in off both verges |
+| paint | cut-out maps with `alphaTest`, so a chip shows tarmac instead of a smear; the edge lines are worn half again as hard as the centre |
+
+The paint keeps the reference colours (`#f6c420`, `#eef3f6`) and the verge keeps
+its `#8d9196` gravel — the wear rides in the map's alpha, not in a new hue.
+
+Two things had to be true for the texture to be visible at all. The grain is
+drawn from its own seed and the shared random stream is put back exactly where
+the old texture left it, so the road can change without moving a tree, a bush, a
+pole or a puddle. And the road's UV tile is 2 × 7.6 m, which is what keeps the
+texels square: at 18 m down the hill, every stone was stretched 2:1.
+
 ## The camera
 
 Part 3 of 20 is camera framing only — no model was touched. The chase rig came
@@ -148,6 +172,8 @@ positions, the HUD text. Latest run:
 s1check   78 checks   screenshot mode, the frozen frame, the asset pipeline
 s2check   62 checks   palette, lights, shadows, fog, the inks
 s3check   25 checks   the rig, the dolly, the measured height, Ren in frame
+s4check   29 checks   the asphalt's pixels, the worn paint, the gravel, the
+                     road's width and markings projected through the camera
 ```
 
 plus the part suites from earlier work (`gfx`, `g2`–`g8`, `car`, `ren`, `hud`,

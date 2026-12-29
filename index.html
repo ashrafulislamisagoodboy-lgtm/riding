@@ -595,7 +595,12 @@ const CENTRE_LINE_WIDTH = 0.16;     // the yellow line, exactly
 const EDGE_LINE_WIDTH = 0.12;       // so are the white ones
 const EDGE_LINE_INSET = 0.16;       // their outer edge, from the tarmac edge
 
-/* tiny deterministic RNG — used only for texture grain */
+/* tiny deterministic RNG — used only for texture grain.
+   Part 4: kept stateful rather than closured, so a texture can borrow the
+   stream, paint with its own seed, and hand the stream back exactly where it
+   found it. That is what lets the road's grain change without moving a single
+   tree, bush or guardrail: every later consumer sees the same numbers it did
+   before. */
 function mulberry32(seed) {
   return function () {
     seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -604,7 +609,21 @@ function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const trackRng = mulberry32(0x7A1C0FFE);
+let trackSeed = 0x7A1C0FFE;
+function trackRng() {
+  trackSeed = (trackSeed + 0x6D2B79F5) | 0;
+  let t = Math.imul(trackSeed ^ (trackSeed >>> 15), 1 | trackSeed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function withRngSeed(seed, paint) {
+  const keep = trackSeed;
+  trackSeed = seed | 0;
+  try { return paint(); } finally { trackSeed = keep; }
+}
+/* the grain the old road texture happened to draw from the shared stream —
+   burnt back in so nothing downstream of it shifts by a single texel */
+function burnRng(n) { for (let i = 0; i < n; i++) trackRng(); }
 
 /* --- the stage plan. angle is in degrees, positive turns right ------ */
 const TRACK_PLAN = [
@@ -905,96 +924,244 @@ function makeContactShadow(width, depth, opacity) {
 }
 
 function makeAsphaltTexture() {
-  return canvasTexture(512, 512, (g, W, H) => {
-    /* Part 2: blue grey tarmac — #30363f, cool in every channel */
+  /* Part 4: the dry surface is a real material now, not a tint. One tile is
+     7.6 m across the road and 15.24 m down it, painted at 1024 × 2048 — which
+     makes a texel square: 7.4 mm across the road and 7.4 mm down the hill,
+     fine enough for aggregate and coarse enough that a crack reads as one.
+     It is drawn with rectangles, gradients and polylines only, and every
+     colour in it is cool: red never overtakes blue, which is what let the
+     tarmac go brown before Part 2. */
+  return withRngSeed(0xA5FA17, () => canvasTexture(1024, 2048, (g, W, H) => {
+    const R = () => trackRng();
+    const cool = (v, a) => {                       // v = brightness, blue-led
+      const r = Math.max(0, Math.min(255, Math.round(v * 0.94)));
+      const gg = Math.max(0, Math.min(255, Math.round(v * 0.99)));
+      const b = Math.max(0, Math.min(255, Math.round(v * 1.10)));
+      return 'rgba(' + r + ',' + gg + ',' + b + ',' + a.toFixed(3) + ')';
+    };
+
+    /* the binder, #30363f, cool in every channel */
     g.fillStyle = '#30363f';
     g.fillRect(0, 0, W, H);
 
-    // fine aggregate
-    for (let i = 0; i < 26000; i++) {
-      const v = 30 + Math.floor(trackRng() * 56);
-      g.fillStyle = 'rgba(' + v + ',' + (v + 5) + ',' + (v + 10) + ',' + (0.06 + trackRng() * 0.18).toFixed(2) + ')';
-      g.fillRect(trackRng() * W, trackRng() * H, 1 + trackRng() * 2, 1 + trackRng() * 2);
-    }
-
-    // subtle streaks running down the road (the texture V axis is length)
-    for (let i = 0; i < 110; i++) {
-      const x = trackRng() * W;
-      const w = 1 + trackRng() * 16;
-      const h = 80 + trackRng() * 420;
-      const y = trackRng() * H;
-      const grd = g.createLinearGradient(0, y, 0, y + h);
-      grd.addColorStop(0, 'rgba(176,196,216,0)');
-      grd.addColorStop(0.5, 'rgba(176,196,216,' + (0.02 + trackRng() * 0.04).toFixed(3) + ')');
-      grd.addColorStop(1, 'rgba(176,196,216,0)');
-      g.fillStyle = grd;
-      g.fillRect(x, y, w, h);
-    }
-
-    // faint polished tyre lanes
-    [0.3, 0.7].forEach((u) => {
-      const grd = g.createLinearGradient((u - 0.11) * W, 0, (u + 0.11) * W, 0);
-      grd.addColorStop(0, 'rgba(14,18,24,0)');
-      grd.addColorStop(0.5, 'rgba(14,18,24,.13)');
-      grd.addColorStop(1, 'rgba(14,18,24,0)');
-      g.fillStyle = grd;
-      g.fillRect((u - 0.11) * W, 0, 0.22 * W, H);
-    });
-
-    // repairs / patches
-    for (let i = 0; i < 26; i++) {
-      const x = trackRng() * W, y = trackRng() * H;
-      const rx = 16 + trackRng() * 70, ry = 25 + trackRng() * 120;
-      g.save();
-      g.translate(x, y);
-      g.scale(1, ry / rx);
-      const grd = g.createRadialGradient(0, 0, 0, 0, 0, rx);
-      grd.addColorStop(0, 'rgba(96,108,124,.10)');
-      grd.addColorStop(1, 'rgba(96,108,124,0)');
-      g.fillStyle = grd;
-      g.beginPath();
-      g.arc(0, 0, rx, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-    }
-
-    // hairline cracks
-    g.strokeStyle = 'rgba(16,20,26,.36)';
-    g.lineWidth = 1.2;
-    for (let i = 0; i < 14; i++) {
-      let x = trackRng() * W, y = trackRng() * H;
-      g.beginPath();
-      g.moveTo(x, y);
-      for (let k = 0; k < 6; k++) {
-        x += (trackRng() - 0.5) * 28;
-        y += trackRng() * 40;
-        g.lineTo(x, y);
-      }
-      g.stroke();
-    }
-  });
-}
-
-function makeShoulderTexture() {
-  return canvasTexture(256, 256, (g, W, H) => {
-    g.fillStyle = '#8d9196';                 // G2: cool gravel, never brown
-    g.fillRect(0, 0, W, H);
-    for (let i = 0; i < 12000; i++) {
-      const v = 70 + Math.floor(trackRng() * 100);
-      g.fillStyle = 'rgba(' + (v - 3) + ',' + v + ',' + (v + 4) + ',' + (0.12 + trackRng() * 0.4).toFixed(2) + ')';
-      g.fillRect(trackRng() * W, trackRng() * H, 1 + trackRng() * 3, 1 + trackRng() * 3);
-    }
-    for (let i = 0; i < 40; i++) {
-      const x = trackRng() * W, y = trackRng() * H, r = 6 + trackRng() * 30;
+    /* --- 1. the binder's own mottling: big, soft, only just there ----- */
+    for (let i = 0; i < 54; i++) {
+      const x = R() * W, y = R() * H, r = 60 + R() * 190;
       const grd = g.createRadialGradient(x, y, 0, x, y, r);
-      grd.addColorStop(0, 'rgba(52,52,48,.2)');
-      grd.addColorStop(1, 'rgba(52,52,48,0)');
+      const up = R() < 0.5;
+      grd.addColorStop(0, cool(up ? 74 : 30, 0.05 + R() * 0.05));
+      grd.addColorStop(1, cool(up ? 74 : 30, 0));
       g.fillStyle = grd;
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
       g.fill();
     }
-  });
+
+    /* --- 2. polished wheel tracks: two per lane, lighter and smoother -- */
+    [0.155, 0.345, 0.655, 0.845].forEach((u) => {
+      const half = 0.052 * W;
+      const cx = u * W;
+      const grd = g.createLinearGradient(cx - half, 0, cx + half, 0);
+      grd.addColorStop(0, cool(120, 0));
+      grd.addColorStop(0.5, cool(120, 0.085));
+      grd.addColorStop(1, cool(120, 0));
+      g.fillStyle = grd;
+      g.fillRect(cx - half, 0, half * 2, H);
+      /* the polish is smoother than the rest, so the chips under it are duller */
+      const g2 = g.createLinearGradient(cx - half, 0, cx + half, 0);
+      g2.addColorStop(0, 'rgba(48,54,63,0)');
+      g2.addColorStop(0.5, 'rgba(48,54,63,0.10)');
+      g2.addColorStop(1, 'rgba(48,54,63,0)');
+      g.fillStyle = g2;
+      g.fillRect(cx - half, 0, half * 2, H);
+    });
+
+    /* --- 3. repairs: rectangles of newer mix, with a tar seam ---------- */
+    for (let i = 0; i < 11; i++) {
+      const w = 80 + R() * 230, h = 110 + R() * 330;
+      const x = R() * (W - w), y = R() * (H - h);
+      const bright = R() < 0.35;
+      g.fillStyle = bright ? 'rgba(74,82,94,0.34)' : 'rgba(38,45,54,0.62)';
+      g.fillRect(x, y, w, h);
+      /* the saw-cut seam round it, in cold tar */
+      g.fillStyle = 'rgba(21,26,32,0.72)';
+      g.fillRect(x - 2, y - 2, w + 4, 3);
+      g.fillRect(x - 2, y + h - 1, w + 4, 3);
+      g.fillRect(x - 2, y - 2, 3, h + 4);
+      g.fillRect(x + w - 1, y - 2, 3, h + 4);
+      /* and a lip of dust caught on the seam */
+      g.fillStyle = 'rgba(150,158,170,0.10)';
+      g.fillRect(x + 3, y + 3, w - 6, 1);
+      g.fillRect(x + 3, y + h - 4, w - 6, 1);
+      /* the patch has its own aggregate, so it is not a flat card */
+      for (let k = 0; k < 260; k++) {
+        g.fillStyle = cool(60 + R() * 90, 0.10 + R() * 0.25);
+        g.fillRect(x + 3 + R() * (w - 6), y + 3 + R() * (h - 6), 1 + R() * 2, 1 + R() * 2);
+      }
+    }
+
+    /* --- 4. the longitudinal paving joints ---------------------------- */
+    const joint = (u, wide, alpha) => {
+      g.fillStyle = 'rgba(24,29,36,' + alpha + ')';
+      g.fillRect(u * W - wide * 0.5, 0, wide, H);
+      g.fillStyle = 'rgba(150,158,170,0.10)';
+      g.fillRect(u * W + wide * 0.5, 0, 1, H);        // the lip of the older mat
+    };
+    joint(0.5, 5, 0.55);          // the centre joint, under the yellow line
+    joint(0.25, 3, 0.30);
+    joint(0.75, 3, 0.30);
+
+    /* --- 5. transverse joints, every 15 m: they also hide the tile seam */
+    [0, 0.5].forEach((v) => {
+      const y = v * H;
+      g.fillStyle = 'rgba(24,29,36,0.50)';
+      g.fillRect(0, y, W, 3);
+      g.fillStyle = 'rgba(150,158,170,0.09)';
+      g.fillRect(0, y + 3, W, 1);
+    });
+
+    /* --- 6. cracks: meandering, branching, dark, never a straight line - */
+    const crack = (x, y, steps, width, alpha, drift) => {
+      g.strokeStyle = 'rgba(17,21,27,' + alpha + ')';
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let k = 0; k < steps; k++) {
+        x += (R() - 0.5) * 26 + drift;
+        y += 12 + R() * 34;
+        g.lineTo(x, y);
+        if (R() < 0.16) {                       // a spur off the main run
+          const bx = x, by = y;
+          g.lineTo(bx + (R() - 0.5) * 30, by + 8 + R() * 22);
+          g.lineTo(x, y);
+        }
+      }
+      g.stroke();
+    };
+    for (let i = 0; i < 26; i++) {
+      crack(R() * W, R() * H, 5 + Math.floor(R() * 9), 1 + R() * 1.4, 0.36 + R() * 0.34, (R() - 0.5) * 6);
+    }
+    /* a few hairlines, and one long alligator patch */
+    for (let i = 0; i < 14; i++) crack(R() * W, R() * H, 3 + Math.floor(R() * 5), 0.8, 0.18 + R() * 0.14, 0);
+    for (let i = 0; i < 5; i++) crack(R() * W, R() * H, 8 + Math.floor(R() * 6), 1.6, 0.40, (R() - 0.5) * 18);
+
+    /* --- 7. aggregate: dark stone, not salt and pepper ----------------- *
+     * Real tarmac is mostly binder with stone showing through it, so the
+     * grain is weighted dark: two stones that deepen the surface for every
+     * one that catches the sun. That weighting is the whole difference
+     * between asphalt and a gravel path. */
+    const chip = (lo, hi, sizeLo, sizeHi, count, dark) => {
+      for (let i = 0; i < count; i++) {
+        const v = dark ? 20 + R() * 26 : 62 + R() * 52;
+        g.fillStyle = cool(v, lo + R() * (hi - lo));
+        g.fillRect(R() * W, R() * H, sizeLo + R() * (sizeHi - sizeLo), sizeLo + R() * (sizeHi - sizeLo));
+      }
+    };
+    chip(0.26, 0.58, 1.5, 4.0, 17000, true);      // the dark stone between
+    chip(0.10, 0.24, 1, 2.2, 30000, true);        // ...and its fines
+    chip(0.26, 0.52, 2, 4.2, 5200, false);        // the few that catch the light
+    chip(0.34, 0.62, 1, 2.0, 6000, false);        // the bright grit in them
+    chip(0.06, 0.12, 3.5, 6, 1200, false);        // the odd big pale one
+
+    /* --- 8. gravel and dust spilling in off both shoulders ------------- */
+    for (const edge of [0, W]) {
+      const inward = edge === 0 ? 1 : -1;
+      for (let i = 0; i < 46; i++) {
+        const x = edge + inward * R() * R() * 46;
+        const y = R() * H;
+        const r = 8 + R() * 34;
+        const grd = g.createRadialGradient(x, y, 0, x, y, r);
+        grd.addColorStop(0, cool(150, 0.10 + R() * 0.13));
+        grd.addColorStop(1, cool(150, 0));
+        g.fillStyle = grd;
+        g.beginPath();
+        g.arc(x, y, r, 0, Math.PI * 2);
+        g.fill();
+      }
+      for (let i = 0; i < 900; i++) {          // the grit that stays
+        g.fillStyle = cool(110 + R() * 90, 0.18 + R() * 0.4);
+        g.fillRect(edge + inward * R() * R() * 40 - (inward < 0 ? 2 : 0), R() * H, 1 + R() * 2, 1 + R() * 2);
+      }
+    }
+  }));
+}
+
+function makeShoulderTexture() {
+  /* 0.7 m of raked gravel, 4 m of it down the hill. Cool stones, a dark
+     gap between them, and a dusty blend where the tarmac's edge spills in. */
+  return withRngSeed(0x5EED4, () => canvasTexture(512, 512, (g, W, H) => {
+    const R = () => trackRng();
+    g.fillStyle = '#8d9196';                 // G2: cool gravel, never brown
+    g.fillRect(0, 0, W, H);
+    /* the shadow between the stones */
+    for (let i = 0; i < 7000; i++) {
+      const v = 40 + R() * 40;
+      g.fillStyle = 'rgba(' + Math.round(v * 0.95) + ',' + Math.round(v * 0.99) + ',' + Math.round(v * 1.08) + ',' + (0.25 + R() * 0.45).toFixed(2) + ')';
+      g.fillRect(R() * W, R() * H, 2 + R() * 5, 2 + R() * 5);
+    }
+    /* the stones */
+    for (let i = 0; i < 11000; i++) {
+      const v = 96 + R() * 96;
+      g.fillStyle = 'rgba(' + Math.round(v * 0.95) + ',' + Math.round(v * 0.99) + ',' + Math.round(v * 1.06) + ',' + (0.20 + R() * 0.55).toFixed(2) + ')';
+      g.fillRect(R() * W, R() * H, 1 + R() * 4, 1 + R() * 4);
+    }
+    /* the pale quartz in it */
+    for (let i = 0; i < 700; i++) {
+      g.fillStyle = 'rgba(196,203,212,' + (0.18 + R() * 0.35).toFixed(2) + ')';
+      g.fillRect(R() * W, R() * H, 1 + R() * 2, 1 + R() * 2);
+    }
+    /* ruts: the gravel is darker and packed where wheels leave the tarmac */
+    const grd = g.createLinearGradient(0, 0, W, 0);
+    grd.addColorStop(0, 'rgba(90,97,105,0.28)');
+    grd.addColorStop(0.20, 'rgba(90,97,105,0)');
+    grd.addColorStop(0.80, 'rgba(90,97,105,0)');
+    grd.addColorStop(1, 'rgba(90,97,105,0.20)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+  }));
+}
+
+function makeLineTexture(seed, wear) {
+  /* Paint on a road is a cut-out, not a stripe: what makes it read as worn is
+     the chipped edge and the places where the old surface shows through. So
+     the map is a greyscale paint mask — white where the paint is fresh, grey
+     where it is scrubbed — and the alpha channel punches the chips out. The
+     material's own colour still paints it yellow or white. */
+  return withRngSeed(seed, () => canvasTexture(64, 1024, (g, W, H) => {
+    const R = () => trackRng();
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 0, W, H);
+    /* grime and tyre scrub, lengthwise */
+    for (let i = 0; i < 90; i++) {
+      const v = 150 + R() * 90;
+      g.fillStyle = 'rgba(' + Math.round(v) + ',' + Math.round(v * 0.99) + ',' + Math.round(v * 0.96) + ',' + (0.05 + R() * 0.16).toFixed(2) + ')';
+      g.fillRect(R() * W * 0.4, R() * H, 4 + R() * (W * 0.7), 30 + R() * 260);
+    }
+    /* whole faded runs, where the paint is thin */
+    for (let i = 0; i < 10; i++) {
+      g.fillStyle = 'rgba(206,206,198,' + (0.12 + R() * 0.22).toFixed(2) + ')';
+      g.fillRect(0, R() * H, W, 40 + R() * 190);
+    }
+    /* the chips: clear right through to the tarmac, worst at the edges */
+    const chip = (n, near) => {
+      for (let i = 0; i < n; i++) {
+        const edge = R() < 0.78;
+        const x = edge ? (R() < 0.5 ? R() * W * 0.26 : W - R() * W * 0.26) : R() * W;
+        /* one texel is 2.5 mm across the line and 15 mm along it, so a chip
+           that is square on the road is a tall thin rectangle in the bitmap */
+        const w = 1 + R() * near, h = w * (5 + R() * 2);
+        g.clearRect(x, R() * H, w, h);
+      }
+    };
+    chip(Math.round(200 * wear), 1.8);
+    chip(Math.round(120 * wear), 1.1);
+    /* and a couple of ragged bites out of the margin — enough to read as wear,
+       not enough to turn a solid line into a dashed one */
+    for (let i = 0; i < Math.round(6 * wear); i++) {
+      const x = R() < 0.5 ? R() * W * 0.16 : W - R() * W * 0.16;
+      g.clearRect(x, R() * H, 1 + R() * 2, 16 + R() * 46);
+    }
+  }));
 }
 
 /* --- sweep a cross-section along the spline -------------------------- */
@@ -1052,12 +1219,17 @@ GAME.refs.trackGroup = trackGroup;
 
 const asphaltTexture = makeAsphaltTexture();
 const shoulderTexture = makeShoulderTexture();
+const centreLineTexture = makeLineTexture(0x11CE00, 0.36);
+const edgeLineTexture = makeLineTexture(0x0FF11E, 0.50);   // the edge is scrubbed worse
+/* the road used to draw its grain out of the shared stream; put that many
+   numbers back so the trees, props and puddles stay exactly where they were */
+burnRng(228970);
 
 const roadMaterial = new THREE.MeshStandardMaterial({
   map: asphaltTexture,
   color: 0xffffff,
-  roughness: 0.78,
-  metalness: 0.06
+  roughness: 0.84,          // dry tarmac scatters: no sheen, no ice
+  metalness: 0.0
 });
 const shoulderMaterial = new THREE.MeshStandardMaterial({
   map: shoulderTexture,
@@ -1066,17 +1238,21 @@ const shoulderMaterial = new THREE.MeshStandardMaterial({
   metalness: 0.0
 });
 const centreLineMaterial = new THREE.MeshStandardMaterial({
+  map: centreLineTexture,
   color: 0xf6c420,
-  roughness: 0.6,
+  roughness: 0.72,
   metalness: 0.0,
+  alphaTest: 0.45,          // the chips are holes, and holes show tarmac
   polygonOffset: true,
   polygonOffsetFactor: -2,
   polygonOffsetUnits: -4
 });
 const edgeLineMaterial = new THREE.MeshStandardMaterial({
+  map: edgeLineTexture,
   color: 0xeef3f6,
-  roughness: 0.65,
+  roughness: 0.74,
   metalness: 0.0,
+  alphaTest: 0.45,
   polygonOffset: true,
   polygonOffsetFactor: -2,
   polygonOffsetUnits: -4
@@ -1085,7 +1261,7 @@ const edgeLineMaterial = new THREE.MeshStandardMaterial({
 const roadMesh = buildTrackRibbon(
   [{ lat: -ROAD_HALF_WIDTH, y: 0 }, { lat: ROAD_HALF_WIDTH, y: 0 }],
   roadMaterial,
-  { vScale: 18 }
+  { vScale: 15.24 }        // 2 × the 7.6 m width: square texels on a 1024² tile
 );
 roadMesh.name = 'road';
 
@@ -1095,7 +1271,7 @@ const shoulderLeft = buildTrackRibbon(
     { lat: -ROAD_HALF_WIDTH, y: 0 }
   ],
   shoulderMaterial,
-  { vScale: 6 }
+  { vScale: 4 }
 );
 
 const shoulderRight = buildTrackRibbon(
@@ -1104,12 +1280,13 @@ const shoulderRight = buildTrackRibbon(
     { lat: ROAD_HALF_WIDTH + SHOULDER_WIDTH, y: -0.14 }
   ],
   shoulderMaterial,
-  { vScale: 6 }
+  { vScale: 4 }
 );
 
 const centreLine = buildTrackRibbon(
   [{ lat: -CENTRE_LINE_WIDTH / 2, y: 0.02 }, { lat: CENTRE_LINE_WIDTH / 2, y: 0.02 }],
-  centreLineMaterial
+  centreLineMaterial,
+  { vScale: 15.24 }
 );
 centreLine.name = 'centre-line';
 
@@ -1118,19 +1295,26 @@ const edgeLineRight = buildTrackRibbon(
     { lat: ROAD_HALF_WIDTH - EDGE_LINE_INSET - EDGE_LINE_WIDTH, y: 0.02 },
     { lat: ROAD_HALF_WIDTH - EDGE_LINE_INSET, y: 0.02 }
   ],
-  edgeLineMaterial
+  edgeLineMaterial,
+  { vScale: 15.24 }
 );
 const edgeLineLeft = buildTrackRibbon(
   [
     { lat: -ROAD_HALF_WIDTH + EDGE_LINE_INSET, y: 0.02 },
     { lat: -ROAD_HALF_WIDTH + EDGE_LINE_INSET + EDGE_LINE_WIDTH, y: 0.02 }
   ],
-  edgeLineMaterial
+  edgeLineMaterial,
+  { vScale: 15.24 }
 );
 
 trackGroup.add(roadMesh, shoulderLeft, shoulderRight, centreLine, edgeLineLeft, edgeLineRight);
 
 GAME.refs.road = roadMesh;
+GAME.refs.roadTextures = {
+  asphalt: asphaltTexture, shoulder: shoulderTexture,
+  centre: centreLineTexture, edge: edgeLineTexture
+};
+GAME.refs.roadMetrics = { tileAcross: ROAD_HALF_WIDTH * 2, tileAlong: 15.24 };
 
 /* ---------------------------------------------------------------------
    4c. TEMPORARY VERIFICATION CAMERA (Part 2 only)
