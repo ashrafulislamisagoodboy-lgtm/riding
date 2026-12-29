@@ -189,13 +189,18 @@ const GAME = {
     // atmosphere — Part 2: light blue haze the same hue as the horizon, so
     // the far hills dissolve into the sky instead of into a grey band
     fogColor: 0xcbe8f8,
-    fogNear: 130,
-    fogFar: 620,
+    fogNear: 300,
+    fogFar: 2400,
+    /* the sea is a kilometre or two away before it is even in frame, so the
+       haze on water starts later than the haze on the hills — the bay keeps
+       its turquoise instead of turning into a pale blue sheet */
+    seaFogNear: 1100,
+    seaFogFar: 5200,
     fogDensity: 0.00055,                             // kept for older shaders
     shadowRadius: 3.5,
     // sky palette — G4: zenith, summer mid, pale horizon, nothing else
     skyTop: 0x0b6fe0,
-    skyMid: 0x35a7ff,
+    skyMid: 0x1f8cff,
     skyHorizon: 0xc9efff,
     skySun: 0xffeecb,
     skyUnder: 0xbfe8ff,                              // what the dome shows under the sky line
@@ -1747,8 +1752,8 @@ LAND.coast = COAST;
     uSunColor: { value: new THREE.Color(0xfff6d8) },
     uFogColor: { value: new THREE.Color(SET.fogColor) },
     uSkyHorizon: { value: new THREE.Color(SET.skyHorizon) },
-    uFogNear: { value: SET.fogNear },
-    uFogFar: { value: SET.fogFar }
+    uFogNear: { value: SET.seaFogNear },
+    uFogFar: { value: SET.seaFogFar }
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -3244,7 +3249,11 @@ GAME.wet = WET;
 })();
 
 /* --- 2. the far water — bright sky blue, painted cumulus, ripples ---- */
-const PUDDLE_BLUE = 0x9fc8e8;              // G3: the tint every puddle carries
+/* Part 2: wet tarmac, not a paddling pool. The old #9fc8e8 was the palest
+   blue in the whole frame and every puddle floor sat on it, which is what
+   made the wet road read as a flat baby-blue sheet. Deep bay water over
+   dark asphalt: the reflection still lightens it, but it starts low. */
+const PUDDLE_BLUE = 0x46708c;              // the tint every puddle carries
 const wetUniforms = {
   uTime: { value: 0 },
   uSkyTop: { value: new THREE.Color(SET.skyTop) },

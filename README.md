@@ -86,18 +86,25 @@ that reads like a summer afternoon:
 | grass | `#58b368`, light `#6abf78`, shade `#3f8c55` |
 | tarmac | `#30363f` |
 | ocean | `#1fb6c9` at the sand, `#0e6f8a` offshore |
-| sky | zenith `#0b6fe0`, mid `#35a7ff`, horizon `#c9efff` |
-| haze | `#cbe8f8`, from 130 m to 620 m |
+| sky | zenith `#0b6fe0`, mid `#1f8cff`, horizon `#c9efff` |
+| haze | `#cbe8f8`, from 300 m to 2400 m (the sea hazes later: 1100 → 5200 m) |
+| wet road | `#46708c` under the sky's reflection — water over tarmac, not a pale sheet |
 | sun | `#fff0d4` at 2.05, 66° up, over her left shoulder |
 | fill | hemisphere `#c8e4f7` over `#4f9b60` at 2.35 |
 
 The sun stands at 66°, so a one-metre object throws a 45 cm shadow, and the
 shadow camera is a tight box that follows her rather than a map stretched to the
-horizon — short shadows, no long black streaks. Every body that touches the
-tarmac (her board, the tyres) gets a soft contact gradient underneath, so
-nothing looks like it is hovering. The hillside's vertex tints sit within ten
-percent of neutral, which was the actual cause of the neon: a shade patch that
-crushed blue in a green re-saturates everything it multiplies.
+horizon — short shadows, no long black streaks. Shadow is the sun's light only:
+the hemisphere fill is left alone, which is why shade goes blue-grey instead of
+black. Every body that touches the tarmac (her board, the tyres) also gets a soft
+contact gradient underneath, so nothing looks like it is hovering.
+
+The hillside's vertex tints sit within ten percent of neutral, which was the
+actual cause of the neon: a shade patch that crushed blue in a green
+re-saturates everything it multiplies. The fog used to end at 620 m, which
+turned everything past the last headland — including the whole bay — into one
+flat pale blue; the ramp now runs to 2400 m on land and 5200 m on water, so the
+turquoise is still turquoise when you can see it.
 
 ## Checking it
 
@@ -108,7 +115,7 @@ positions, the HUD text. Latest run:
 
 ```
 s1check   78 checks   screenshot mode, the frozen frame, the asset pipeline
-s2check   59 checks   palette, lights, shadows, fog, the inks
+s2check   62 checks   palette, lights, shadows, fog, the inks
 ```
 
 plus the part suites from earlier work (`gfx`, `g2`–`g8`, `car`, `ren`, `hud`,
