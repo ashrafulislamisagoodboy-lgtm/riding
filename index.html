@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0a1b3a" />
-<title>Coastal Downhill — Part 27</title>
+<title>Coastal Downhill — Part 28</title>
 <style>
   html, body {
     margin: 0;
@@ -18,11 +18,28 @@
     display: block;
     width: 100%;
     height: 100%;
+    /* G8 — the final grade, on the 3D canvas alone: a shade more colour in
+       the sea and the grass, a shade more bite in the contrast.  The HUD
+       sits outside this filter (its own DOM layers), so it is untouched,
+       and there is no blur of any kind in here. */
+    filter: saturate(1.14) contrast(1.04);
+  }
+  /* G8 — a very light vignette, painted over the canvas and under the HUD */
+  #vignette {
+    position: fixed;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    background: radial-gradient(ellipse 80% 74% at 50% 47%,
+      rgba(5, 14, 28, 0) 55%,
+      rgba(5, 14, 28, 0.075) 80%,
+      rgba(5, 14, 28, 0.16) 100%);
   }
   /* boot curtain — fades away after the first rendered frame */
   #boot {
     position: fixed;
     inset: 0;
+    z-index: 6;
     display: grid;
     place-items: center;
     background: linear-gradient(180deg, #0b1f4a 0%, #2f6fd0 55%, #bfe8ff 100%);
@@ -61,6 +78,7 @@
 </head>
 <body>
 <canvas id="scene"></canvas>
+<div id="vignette"></div>
 <div id="boot"><span>COASTAL DOWNHILL</span></div>
 <div id="err"></div>
 
@@ -2614,39 +2632,58 @@ function shoulderTopY(roadY, lat) {
 const poleStations = [];
 for (let s = 22; s <= TRACK.length - 10; s += PROPS.poleSpacing) poleStations.push(s);
 
+/* G8: the poles are coastal utility poles, not pylons — a slim 7 m shaft
+   standing on the seaward verge, two cross arms near the top, and three
+   thin conductors slung between them.  Everything about them is smaller
+   than the old design (7.0 m instead of 9.2 m, 0.08–0.14 m of shaft
+   instead of 0.13–0.20 m) so they read as street furniture beside the
+   road rather than as masts cutting across the sky. */
+const POLE = {
+  lat: 5.30,                 // metres right of the centre line — the road edge
+  height: 7.0,
+  armTopY: 6.50, armLowY: 5.90,
+  anchors: [-0.76, 0, 0.76], // lateral offset of each conductor
+  anchorY: [6.74, 6.10, 6.74],
+  sag: 1.65,                 // metres of catenary dip over one 45 m span
+  wirePerSpan: 12
+};
+PROPS.pole = POLE;
+
 (function buildPowerLine() {
   /* one pole: tapered dark shaft, two cross arms, three ceramic caps */
   const b = vegBuilder();
   const wood = new THREE.Color(0x4a3526);
   const woodLit = new THREE.Color(0x60492f);
-  const shaft = new THREE.CylinderGeometry(0.125, 0.20, 9.2, 6, 1, false);
-  b.add(shaft, new THREE.Matrix4().makeTranslation(0, 4.6, 0), wood, (c, v) => {
-    c.multiplyScalar(0.80 + 0.26 * clamp01(v.y / 9.2));   // dark at the foot
+  const H = POLE.height;
+  const shaft = new THREE.CylinderGeometry(0.082, 0.135, H, 6, 1, false);
+  b.add(shaft, new THREE.Matrix4().makeTranslation(0, H * 0.5, 0), wood, (c, v) => {
+    c.multiplyScalar(0.80 + 0.26 * clamp01(v.y / H));   // dark at the foot
   });
   shaft.dispose();
-  const armA = new THREE.BoxGeometry(2.05, 0.13, 0.17);
-  b.add(armA, new THREE.Matrix4().makeTranslation(0, 8.55, 0), woodLit, null);
+  const armA = new THREE.BoxGeometry(1.86, 0.10, 0.13);
+  b.add(armA, new THREE.Matrix4().makeTranslation(0, POLE.armTopY, 0), woodLit, null);
   armA.dispose();
-  const armB = new THREE.BoxGeometry(1.55, 0.11, 0.15);
-  b.add(armB, new THREE.Matrix4().makeTranslation(0, 7.45, 0), woodLit, null);
+  const armB = new THREE.BoxGeometry(1.34, 0.09, 0.12);
+  b.add(armB, new THREE.Matrix4().makeTranslation(0, POLE.armLowY, 0), woodLit, null);
   armB.dispose();
-  for (const x of [-0.72, 0.72]) {
-    const g = new THREE.BoxGeometry(0.09, 0.62, 0.09);
-    b.add(g, new THREE.Matrix4().makeTranslation(x, 8.12, 0), wood, null);
+  /* a short brace between the two arms */
+  for (const x of [-0.62, 0.62]) {
+    const g = new THREE.BoxGeometry(0.07, 0.46, 0.07);
+    b.add(g, new THREE.Matrix4().makeTranslation(x, 6.20, 0), wood, null);
     g.dispose();
   }
-  const ins = new THREE.CylinderGeometry(0.062, 0.085, 0.24, 6, 1, false);
+  const ins = new THREE.CylinderGeometry(0.050, 0.070, 0.20, 6, 1, false);
   const ceramic = new THREE.Color(0xdde6e9);
-  for (const x of [-0.88, 0, 0.88]) {
-    b.add(ins, new THREE.Matrix4().makeTranslation(x, 8.74, 0), ceramic, null);
-  }
+  POLE.anchors.forEach((x, i) => {
+    b.add(ins, new THREE.Matrix4().makeTranslation(x, POLE.anchorY[i] - 0.10, 0), ceramic, null);
+  });
   ins.dispose();
 
   const poleGeo = b.geometry();
   const items = [];
   const attach = [];            // 3 wire anchors per pole, in order
   for (const s of poleStations) {
-    const p = getTrackPoint(s, 8.6, new THREE.Vector3());
+    const p = getTrackPoint(s, POLE.lat, new THREE.Vector3());
     const y = LAND.heightAt(p.x, p.z) - 0.12;
     items.push({
       x: p.x, y, z: p.z,
@@ -2655,8 +2692,9 @@ for (let s = 22; s <= TRACK.length - 10; s += PROPS.poleSpacing) poleStations.pu
       tint: [1, 1, 1]
     });
     const across = propAcross(s);
-    for (const off of [-0.88, 0, 0.88]) {
-      attach.push(new THREE.Vector3(p.x, y + 8.90, p.z).addScaledVector(across, off));
+    for (const off of POLE.anchors) {
+      const i = attach.length % 3;
+      attach.push(new THREE.Vector3(p.x, y + POLE.anchorY[i], p.z).addScaledVector(across, off));
     }
   }
   PROPS.poleCount = items.length;
@@ -2666,20 +2704,25 @@ for (let s = 22; s <= TRACK.length - 10; s += PROPS.poleSpacing) poleStations.pu
   PROPS.items.poles = items;
   PROPS.items.wireAnchors = attach;
 
-  /* three wires, sagging between consecutive poles */
+  /* three conductors, each hanging in a catenary between consecutive poles.
+     Twelve short segments per span so the curve reads as a curve, and the
+     line material stays hair-thin and half-transparent — a wire in the sky,
+     never a diagonal slash across it. */
   const verts = [];
-  const n = 8;
+  const n = POLE.wirePerSpan;
+  const CH = Math.cosh(1) - 1;
+  const dipAt = (t) => (Math.cosh(1) - Math.cosh(2 * t - 1)) / CH;   // 0 at the poles, 1 at mid-span
   for (let i = 0; i < poleStations.length - 1; i++) {
     const span = poleStations[i + 1] - poleStations[i];
-    const sag = 0.85 + span * 0.008;
+    const sag = POLE.sag * (span / PROPS.poleSpacing);
     for (let k = 0; k < 3; k++) {
       const a = attach[i * 3 + k];
       const c = attach[(i + 1) * 3 + k];
       for (let j = 0; j < n; j++) {
         const t0 = j / n, t1 = (j + 1) / n;
         verts.push(
-          lerp(a.x, c.x, t0), lerp(a.y, c.y, t0) - sag * 4 * t0 * (1 - t0), lerp(a.z, c.z, t0),
-          lerp(a.x, c.x, t1), lerp(a.y, c.y, t1) - sag * 4 * t1 * (1 - t1), lerp(a.z, c.z, t1)
+          lerp(a.x, c.x, t0), lerp(a.y, c.y, t0) - sag * dipAt(t0), lerp(a.z, c.z, t0),
+          lerp(a.x, c.x, t1), lerp(a.y, c.y, t1) - sag * dipAt(t1), lerp(a.z, c.z, t1)
         );
       }
     }
@@ -2688,7 +2731,9 @@ for (let s = 22; s <= TRACK.length - 10; s += PROPS.poleSpacing) poleStations.pu
   const wireGeo = new THREE.BufferGeometry();
   wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
   wireGeo.computeBoundingSphere();
-  const wireMat = new THREE.LineBasicMaterial({ color: 0x101014, transparent: true, opacity: 0.92 });
+  const wireMat = new THREE.LineBasicMaterial({
+    color: 0x5d6a76, transparent: true, opacity: 0.30, depthWrite: false, fog: true
+  });
   const wires = new THREE.LineSegments(wireGeo, wireMat);
   wires.name = 'power-wires';
   wires.frustumCulled = false;
@@ -2772,15 +2817,23 @@ for (let s = 22; s <= TRACK.length - 10; s += PROPS.poleSpacing) poleStations.pu
 
   const panels = [];
   const posts = [];
-  const LAT = 6.95;
+  const LAT = 5.70;
   for (const r of merged) {
     const a = Math.max(2, r.a - 8);
     const b = Math.min(TRACK.length - 2, r.b + 8);
-    /* guardrails belong where the ground to the right falls away */
-    const mid = (a + b) * 0.5;
-    const edge = getTrackPoint(mid, 15, new THREE.Vector3());
-    const roadYmid = getTrackPoint(mid, 0, new THREE.Vector3()).y;
-    if (roadYmid - LAND.heightAt(edge.x, edge.z) < 1.0) continue;
+    /* G8: a blue rail on every right-hand bend.  The old test sampled one
+       point in the middle of the run and demanded a full metre of drop
+       there, which threw away every rail on the stage; now the fall is
+       averaged along the whole run and only the flattest of verges — one
+       with nothing at all beyond it — goes unrailed. */
+    let drop = 0, samples = 0;
+    for (let s = a; s <= b; s += 4) {
+      const edge = getTrackPoint(s, 15, new THREE.Vector3());
+      const roadY = getTrackPoint(s, 0, new THREE.Vector3()).y;
+      drop += Math.max(0, roadY - LAND.heightAt(edge.x, edge.z));
+      samples++;
+    }
+    if (samples && drop / samples < 0.12) continue;
     PROPS.guardrailMeters += b - a;
     for (let s = a; s < b; s += 2.6) {
       const sm = s + 1.3;
@@ -4751,8 +4804,11 @@ function poseTargets(dt) {
   const flutter = Math.sin(t * 7.4) * 0.6 + Math.sin(t * 11.1 + 0.7) * 0.4;
 
   /* torso: leans into the turn, twists away on a slide, sits up to cheer */
-  TP.torsoX = 0.26 * crouch + 0.15 * out - 0.12 * air - 0.26 * up + 0.02 * bob * sp
-    + 0.26 * tuck + 0.02 * buzzA * buzz;
+  /* G8: the crouch at speed is a longboarder's crouch — the knees take the
+     height, not the spine.  The old numbers folded her double at 88 km/h
+     and, seen from the chase lens, the hood became the whole rider. */
+  TP.torsoX = 0.15 * crouch + 0.15 * out - 0.12 * air - 0.26 * up + 0.02 * bob * sp
+    + 0.08 * tuck + 0.02 * buzzA * buzz;
   TP.torsoY = -lean * 0.26 - sgn(lean) * 0.55 * slide + yawSign * 0.46 * manual + 0.05 * out;
   TP.torsoZ = lean * 0.95 + 0.030 * buzzA * buzz;
 
@@ -4771,7 +4827,7 @@ function poseTargets(dt) {
 
   /* arms: wide for balance, one up and one down through a carve,
      both to the sky at the finish */
-  const spread = 0.20 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck + 0.62 * manual;
+  const spread = 0.26 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck + 0.62 * manual;
   TP.armLZ = -spread + lean * 0.32 - 2.15 * up + 0.05 * flutter * sp + 0.05 * buzzA * buzz;
   TP.armRZ = spread + lean * 0.32 + 2.15 * up - 0.05 * flutter * sp - 0.05 * buzzA * buzz;
   TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out - 0.30 * tuck - 0.16 * manual;
@@ -5245,7 +5301,13 @@ const REN_RULES = {
   gapMid: 25,                // the gap the band pulls towards — held for any pace
   gapGain: 0.012,            // how hard it pulls per metre of error
   chaseMin: 0.60, chaseMax: 1.22,
-  accel: 1.6, brake: 4.5,   // m/s² — she winds up like her sister, but can scrub
+  accel: 3.4, brake: 4.5,   // m/s² — her steady wind-up, and how hard she scrubs
+  /* G8: the player leaves the line on a push-off worth 27 km/h in half a
+     second, which used to drop Ren twenty metres back inside eight seconds.
+     She now gets off the line just as hard, so she is still visibly ahead
+     of her sister through the opening of the race. */
+  launch: 11.5,             // m/s² off the line
+  launchTo: 15,             // m/s — below this she is still launching
   leanTau: 0.22, slideTau: 0.30, crouchTau: 0.40
 };
 
@@ -5443,7 +5505,9 @@ function stepRen(dt) {
   }
   REN.prevSpeed = REN.speed;
   const dv = target - REN.speed;
-  const rate = (dv > 0 ? REN_RULES.accel : REN_RULES.brake) * step;
+  const rate = (dv > 0
+    ? (REN.speed < REN_RULES.launchTo ? REN_RULES.launch : REN_RULES.accel)
+    : REN_RULES.brake) * step;
   REN.speed += clamp(dv, -rate, rate);
   REN.distance = Math.min(FINISH_AT, REN.distance + REN.speed * step);
 
