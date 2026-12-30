@@ -4865,14 +4865,17 @@ GAME.playerVisual = PLAYER;
 
 /* --- palette ------------------------------------------------------- */
 const P = {
-  skin: 0xf3d2bb,
-  skinShade: 0xe2b49b,
-  hair: 0x6d4526,
-  hairDark: 0x553420,
-  hairLight: 0x9a6b3f,
-  hoodie: 0x2f6fd0,
-  hoodieDark: 0x24549c,
-  hoodieLight: 0x4a86e0,
+  /* Part 4: the reference girl's kit, read off pages 1 and 6 — a denim
+     hoodie rather than a royal-blue one, a mid-brown bob with a warm
+     highlight, and pale skin that keeps a shade under the jaw and the ears */
+  skin: 0xf6dcc6,
+  skinShade: 0xe4b9a2,
+  hair: 0x6b4a30,
+  hairDark: 0x4d3322,
+  hairLight: 0xa87c50,
+  hoodie: 0x3f63a4,
+  hoodieDark: 0x2c4a80,
+  hoodieLight: 0x6a8fc9,
   shorts: 0x1b1e24,
   sock: 0xf4f7f8,
   shoe: 0x14161a,
@@ -4933,7 +4936,19 @@ const MAT = {
   truckDark: new THREE.MeshStandardMaterial({ color: P.truckDark, metalness: 0.60, roughness: 0.42 }),
   wheel: toon(P.wheel),
   eye: toon(P.eye),
-  mouth: toon(0xc4675f)
+  mouth: toon(0xc4675f),
+  /* Part 4: her eyes are a sclera and an iris, not a dot */
+  eyeWhite: toon(0xfdfaf6),
+  eyeShine: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  eyeLash: toon(0x2b1c17),
+  /* the bob is a shell, so it has to be seen from inside its open face */
+  hairShell: toon(P.hair, { side: THREE.DoubleSide }),
+  hairInner: toon(P.hairDark, { side: THREE.FrontSide }),
+  /* the drawstrings and the laces */
+  cord: toon(0xeef1f4),
+  lace: toon(0xdfe1e6),
+  /* the line around her: a hull one step out, back faces only */
+  outline: new THREE.MeshBasicMaterial({ color: 0x2a2028, side: THREE.BackSide })
 };
 
 /* --- tiny geometry helpers ----------------------------------------- */
@@ -5054,68 +5069,273 @@ function buildBoard() {
 /* =====================================================================
    the rider
    ===================================================================== */
+/* =====================================================================
+   the rider — Part 4: a character, not a stack of primitives
+   ---------------------------------------------------------------------
+   The brief for this part is a list of things that have to be *visible* in
+   a screenshot: a brown bob with strands and highlights, a face you can see
+   in profile, an ear, an oversized hoodie with a hood, sleeves, folds and
+   hands, black shorts, long legs, white socks, black shoes, and a line
+   around her so she sits on the picture instead of floating in it.
+
+   So the body is built out of lofted rings (a real silhouette, not three
+   capsules), the hair is a shell with ribbons lying on it (not cones
+   standing off a ball), and the hands have fingers. Every joint keeps the
+   name and the local frame the pose blender and the ride-height maths
+   already use, so nothing about the ride changes — only what she looks
+   like.
+   ===================================================================== */
 function buildRider() {
   const root = new THREE.Group();
   const parts = {};
 
-  /* ---------------- legs: long, knees bent 35°, feet across the deck --- */
+  /* --- a lofted tube: rings of ellipses, top to bottom ---------------
+     rings: [{ y, rx, rz, cx, cz, rip, phase }] — a ring that can be moved off
+     the axis, squashed into an ellipse, and rippled so cloth folds instead of
+     reading as a pipe. The winding is checked at build time and flipped if the
+     rings were listed the other way up, so no part can end up inside-out. */
+  function loft(rings, seg, mat, opts) {
+    const o = opts || {};
+    const pos = [], idx = [];
+    const freq = o.ripFreq || 4;
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      const rip = r.rip || 0;
+      const ph = r.phase || o.phase || 0;
+      for (let j = 0; j <= seg; j++) {
+        const a = (j / seg) * Math.PI * 2;
+        const k = 1 + rip * Math.sin(a * freq + ph);
+        pos.push((r.cx || 0) + Math.cos(a) * r.rx * k, r.y, (r.cz || 0) + Math.sin(a) * r.rz * k);
+      }
+    }
+    for (let i = 0; i < rings.length - 1; i++) {
+      for (let j = 0; j < seg; j++) {
+        const a = i * (seg + 1) + j, b = a + 1, c = a + seg + 1, d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    /* caps: an open ring at the end of a sleeve reads as a pipe cut off */
+    const caps = o.caps === undefined ? 'both' : o.caps;
+    const capAt = (ri, up) => {
+      const base = ri * (seg + 1);
+      const ring = rings[ri];
+      const ci = pos.length / 3;
+      pos.push(ring.cx || 0, ring.y, ring.cz || 0);
+      for (let j = 0; j < seg; j++) {
+        const a = base + j, b = base + j + 1;
+        if (up) idx.push(ci, b, a); else idx.push(ci, a, b);
+      }
+    };
+    if (caps === 'both' || caps === 'top') capAt(0, rings[0].y > rings[rings.length - 1].y);
+    if (caps === 'both' || caps === 'bottom') capAt(rings.length - 1, rings[0].y < rings[rings.length - 1].y);
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
+    const g = mesh.geometry;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    /* out or in? sum the normal against the radius and settle it here */
+    const nrm = g.attributes.normal.array;
+    let outward = 0;
+    for (let i = 0; i < pos.length; i += 3) {
+      outward += nrm[i] * (pos[i] - (o.cx || 0)) + nrm[i + 2] * (pos[i + 2] - (o.cz || 0));
+    }
+    if (outward < 0) {
+      const ix = g.index.array;
+      for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; }
+      g.setIndex(Array.from(ix));
+      g.computeVertexNormals();
+    }
+    return mesh;
+  }
+
+  /* --- a hair lock: a tapered ribbon that lies on the skull ---------- */
+  function lock(pts, halfW, mat, ridge) {
+    const P = [], I = [];
+    const t = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
+    const rows = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = new THREE.Vector3(pts[i][0], pts[i][1], pts[i][2]);
+      const a = new THREE.Vector3().fromArray(pts[Math.max(0, i - 1)]);
+      const b = new THREE.Vector3().fromArray(pts[Math.min(pts.length - 1, i + 1)]);
+      t.subVectors(b, a).normalize();
+      side.copy(p).normalize().cross(t);          // across the lock, on the skull
+      if (side.lengthSq() < 1e-5) side.set(1, 0, 0);
+      side.normalize();
+      up.copy(p).normalize();                     // the skull's own outward
+      rows.push({ p, side, up, w: halfW[i] });
+    }
+    for (const r of rows) {
+      const rr = ridge === undefined ? 0.006 : ridge;
+      P.push(r.p.x - r.side.x * r.w, r.p.y - r.side.y * r.w, r.p.z - r.side.z * r.w);
+      P.push(r.p.x + r.up.x * rr, r.p.y + r.up.y * rr, r.p.z + r.up.z * rr);
+      P.push(r.p.x + r.side.x * r.w, r.p.y + r.side.y * r.w, r.p.z + r.side.z * r.w);
+    }
+    for (let i = 0; i < rows.length - 1; i++) {
+      const a = i * 3, b = a + 3;
+      I.push(a, b, a + 1, a + 1, b, b + 1);
+      I.push(a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setIndex(I);
+    g.computeVertexNormals();
+    /* a stylised cheat that every painted bob uses: hair strands are lit from
+       above whatever the sun is doing, so a fringe hanging in front of her
+       brow is brown and not a black bar. The normals lean up; the ink is
+       untouched. */
+    const na = g.attributes.normal.array;
+    for (let i = 0; i < na.length; i += 3) {
+      na[i] = na[i] * 0.45;
+      na[i + 1] = na[i + 1] * 0.45 + 0.72;
+      na[i + 2] = na[i + 2] * 0.45;
+      const l = Math.hypot(na[i], na[i + 1], na[i + 2]) || 1;
+      na[i] /= l; na[i + 1] /= l; na[i + 2] /= l;
+    }
+    g.attributes.normal.needsUpdate = true;
+    return new THREE.Mesh(g, mat);
+  }
+
+  /* --- the line around her ------------------------------------------
+     A hull one step larger, drawn back-faces-only: the browser culls its
+     front faces, so all that is left is a hairline of dark outside her
+     silhouette. The stills renderer culls the same faces, so the shot shows
+     what the page shows. */
+  function outline(mesh, k) {
+    const o = new THREE.Mesh(mesh.geometry, MAT.outline);
+    o.position.copy(mesh.position);
+    o.rotation.copy(mesh.rotation);
+    o.scale.copy(mesh.scale).multiplyScalar(k || 1.05);
+    o.castShadow = false;
+    o.receiveShadow = false;
+    o.userData.outline = true;
+    return o;
+  }
+  function outlined(parent, mesh, k) {
+    parent.add(mesh);
+    parent.add(outline(mesh, k));
+    return mesh;
+  }
+
+  /* =================== legs: long, knees bent, feet across =========== */
   function buildLeg(side) {
     const THIGH = 0.405, SHIN = 0.405;
-    const legPitch = -side * 0.04;           // a breath of fore/aft lean, no more
+    const legPitch = -side * 0.04;
     const leg = new THREE.Group();
     leg.name = side < 0 ? 'leftLeg' : 'rightLeg';
     leg.position.set(side * STANCE.hipHalf, STANCE.hipY, side * STANCE.footSpread * 0.82);
     leg.rotation.order = 'YXZ';
-    leg.rotation.y = -side * 0.42;           // knees splayed out over the deck
+    leg.rotation.y = -side * 0.42;
     leg.rotation.x = legPitch;
 
-    /* hip joint: the knee is pushed forward, the shin comes back under her */
+    /* hip joint */
     const thighPivot = new THREE.Group();
     thighPivot.rotation.x = -STANCE.kneeFlex * 0.5;
     leg.add(thighPivot);
-    const thigh = capsuleMesh(0.079, THIGH + 0.05, MAT.skin, 10);
-    thigh.position.set(0, -THIGH * 0.5, 0);
-    thigh.scale.z = 0.96;
+
+    /* thigh: wider at the hip, a knee at the bottom, a soft quad in front */
+    const thigh = loft([
+      { y: 0.010, rx: 0.086, rz: 0.090, cz: 0.004 },
+      { y: -0.060, rx: 0.083, rz: 0.086, cz: 0.006 },
+      { y: -0.160, rx: 0.074, rz: 0.078, cz: 0.004 },
+      { y: -0.280, rx: 0.066, rz: 0.070, cz: 0.001 },
+      { y: -0.370, rx: 0.060, rz: 0.063 },
+      { y: -0.410, rx: 0.059, rz: 0.062 },
+      { y: -0.432, rx: 0.056, rz: 0.059 }
+    ], 14, MAT.skin, { caps: 'top' });
     thighPivot.add(thigh);
+    thighPivot.add(outline(thigh, 1.05));
+    const knee = sphereMesh(0.061, MAT.skin, 14, 12);
+    knee.scale.set(0.98, 1.05, 1.0);
+    knee.position.set(0, -THIGH, 0.002);
+    thighPivot.add(knee);
 
     /* knee joint */
     const shin = new THREE.Group();
     shin.position.set(0, -THIGH, 0);
     shin.rotation.x = STANCE.kneeFlex;
     thighPivot.add(shin);
-    const calf = capsuleMesh(0.062, SHIN + 0.03, MAT.skin, 10);
-    calf.position.set(0, -SHIN * 0.5, 0);
+
+    /* calf: a belly at the back, a narrow ankle */
+    const calf = loft([
+      { y: 0.030, rx: 0.058, rz: 0.060 },
+      { y: 0.008, rx: 0.058, rz: 0.060 },
+      { y: -0.055, rx: 0.058, rz: 0.064, cz: -0.010 },
+      { y: -0.130, rx: 0.055, rz: 0.058, cz: -0.006 },
+      { y: -0.220, rx: 0.046, rz: 0.048 },
+      { y: -0.320, rx: 0.038, rz: 0.040 },
+      { y: -0.405, rx: 0.036, rz: 0.038 }
+    ], 12, MAT.skin, { caps: 'bottom' });
     shin.add(calf);
+    shin.add(outline(calf, 1.05));
 
-    /* white sock, rolled at the ankle */
-    const sock = capsuleMesh(0.066, 0.20, MAT.sock, 10);
-    sock.position.set(0, -SHIN + 0.075, 0);
+    /* white crew sock, rolled at the top, over the ankle */
+    const sock = loft([
+      { y: -0.175, rx: 0.049, rz: 0.051 },
+      { y: -0.190, rx: 0.053, rz: 0.055 },
+      { y: -0.212, rx: 0.048, rz: 0.050 },
+      { y: -0.300, rx: 0.042, rz: 0.044 },
+      { y: -0.405, rx: 0.040, rz: 0.042 }
+    ], 12, MAT.sock);
     shin.add(sock);
-    shin.add(pMesh(new THREE.CylinderGeometry(0.069, 0.066, 0.035, 10), MAT.sock, 0, -SHIN + 0.145, 0));
+    const sockRoll = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.009, 6, 16), MAT.sock);
+    sockRoll.rotation.x = Math.PI / 2;
+    sockRoll.position.set(0, -0.192, 0);
+    shin.add(sockRoll);
 
-    /* ankle: the shoe is turned across the deck, toes to her front side */
+    /* ankle: the shoe is turned across the deck */
     const foot = new THREE.Group();
     foot.position.set(0, -SHIN, 0.006);
     foot.rotation.order = 'YXZ';
-    foot.rotation.y = STANCE.footYaw - leg.rotation.y;    // both shoes point across the deck
-    /* sole flat on the grip: this is the value the pose blender keeps */
+    foot.rotation.y = STANCE.footYaw - leg.rotation.y;
     foot.rotation.x = -(thighPivot.rotation.x + shin.rotation.x) - legPitch;
     foot.userData.rest = -legPitch;
 
-    const shoe = boxMesh(0.112, 0.078, 0.265, MAT.shoe);
-    shoe.position.set(0, 0.052, 0.020);
+    /* a low black sneaker: side profile extruded across the foot */
+    const shoeShape = new THREE.Shape();
+    shoeShape.moveTo(-0.108, 0.020);
+    shoeShape.lineTo(0.096, 0.020);
+    shoeShape.quadraticCurveTo(0.126, 0.026, 0.120, 0.048);      // toe box
+    shoeShape.quadraticCurveTo(0.096, 0.062, 0.050, 0.066);      // vamp
+    shoeShape.quadraticCurveTo(0.014, 0.070, -0.006, 0.086);     // tongue
+    shoeShape.quadraticCurveTo(-0.030, 0.100, -0.062, 0.098);    // collar
+    shoeShape.quadraticCurveTo(-0.098, 0.094, -0.104, 0.062);    // heel back
+    shoeShape.quadraticCurveTo(-0.112, 0.036, -0.108, 0.020);
+    const shoeGeo = new THREE.ExtrudeGeometry(shoeShape, {
+      depth: 0.088, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.007,
+      bevelSegments: 2, curveSegments: 6, steps: 1
+    });
+    shoeGeo.translate(0, 0, -0.044);
+    shoeGeo.rotateY(Math.PI / 2);                                 // width across the foot
+    const shoe = pMesh(shoeGeo, MAT.shoe, 0, 0.032, 0.012);
     foot.add(shoe);
-    const sole = boxMesh(0.120, 0.024, 0.272, MAT.shoeSole);
-    sole.position.set(0, 0.013, 0.020);
+    foot.add(outline(shoe, 1.03));
+
+    /* the sole: white, a hair wider than the upper */
+    const soleShape = new THREE.Shape();
+    soleShape.moveTo(-0.112, 0.0);
+    soleShape.lineTo(0.098, 0.0);
+    soleShape.quadraticCurveTo(0.130, 0.006, 0.124, 0.020);
+    soleShape.lineTo(-0.110, 0.020);
+    soleShape.quadraticCurveTo(-0.116, 0.006, -0.112, 0.0);
+    const soleGeo = new THREE.ExtrudeGeometry(soleShape, {
+      depth: 0.096, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.004,
+      bevelSegments: 1, curveSegments: 5, steps: 1
+    });
+    soleGeo.translate(0, 0, -0.048);
+    soleGeo.rotateY(Math.PI / 2);
+    const sole = pMesh(soleGeo, MAT.shoeSole, 0, 0.014, 0.012);
     foot.add(sole);
-    const toe = sphereMesh(0.056, MAT.shoe, 12, 8);
-    toe.scale.set(1, 0.66, 0.78);
-    toe.position.set(0, 0.050, 0.152);
-    foot.add(toe);
-    const heel = sphereMesh(0.052, MAT.shoe, 12, 8);
-    heel.scale.set(1, 0.9, 0.7);
-    heel.position.set(0, 0.055, -0.105);
-    foot.add(heel);
+
+    /* three laces and a heel tab, which is what reads as "a shoe" */
+    for (let i = 0; i < 3; i++) {
+      const lace = boxMesh(0.062, 0.006, 0.008, MAT.lace);
+      lace.position.set(0, 0.098 - i * 0.004, 0.030 + i * 0.020);
+      lace.rotation.x = 0.18;
+      foot.add(lace);
+    }
+    const tab = boxMesh(0.030, 0.030, 0.006, MAT.lace);
+    tab.position.set(0, 0.098, -0.038);
+    foot.add(tab);
     shin.add(foot);
 
     leg.userData.shin = shin;
@@ -5129,7 +5349,7 @@ function buildRider() {
   parts.rightLeg = buildLeg(1);
   root.add(parts.leftLeg, parts.rightLeg);
 
-  /* ---------------- pelvis: turned 55° across the board ---------------- */
+  /* =================== pelvis, shorts, hoodie body ================== */
   const torso = new THREE.Group();
   torso.name = 'torso';
   torso.position.set(0, STANCE.hipY, 0);
@@ -5137,26 +5357,44 @@ function buildRider() {
   root.add(torso);
   parts.torso = torso;
 
-  /* black shorts, just showing under the hem of the hoodie */
-  const shorts = boxMesh(0.345, 0.26, 0.30, MAT.shorts);
-  shorts.position.set(0, -0.075, 0);
+  /* black shorts: a shaped seat and two short legs */
+  const shorts = loft([
+    { y: 0.060, rx: 0.150, rz: 0.108 },
+    { y: -0.010, rx: 0.164, rz: 0.116 },
+    { y: -0.090, rx: 0.170, rz: 0.120 },
+    { y: -0.150, rx: 0.172, rz: 0.118 }
+  ], 14, MAT.shorts);
   torso.add(shorts);
-  const shortsLeg = boxMesh(0.35, 0.12, 0.15, MAT.shorts);
-  shortsLeg.position.set(0, -0.165, 0.075);
-  shortsLeg.rotation.y = 0.08;
-  torso.add(shortsLeg);
+  for (const sx of [-1, 1]) {
+    const sl = loft([
+      { y: -0.120, rx: 0.086, rz: 0.086, cx: sx * 0.082, cz: 0.030 },
+      { y: -0.185, rx: 0.080, rz: 0.080, cx: sx * 0.086, cz: 0.032 },
+      { y: -0.215, rx: 0.074, rz: 0.074, cx: sx * 0.088, cz: 0.032 }
+    ], 10, MAT.shorts);
+    torso.add(sl);
+  }
 
-  /* ---------------- hoodie: the hem sits at her hips ------------------- */
-  const hem = pMesh(new THREE.CylinderGeometry(0.238, 0.262, 0.13, 14, 1), MAT.hoodie, 0, 0.045, 0);
-  hem.scale.z = 0.90;
+  /* the hem of the hoodie: a flared skirt she can swing, over the shorts */
+  const hem = new THREE.Group();
+  hem.position.set(0, 0.030, 0);
   torso.add(hem);
   parts.hem = hem;
-  const hemRing = pMesh(new THREE.CylinderGeometry(0.266, 0.266, 0.028, 14), MAT.hoodieDark, 0, -0.014, 0);
-  hemRing.scale.z = 0.90;
-  torso.add(hemRing);
+  const hemFlare = loft([
+    { y: 0.070, rx: 0.172, rz: 0.120 },
+    { y: 0.024, rx: 0.184, rz: 0.128, rip: 0.018 },
+    { y: -0.012, rx: 0.194, rz: 0.134, rip: 0.024 },
+    { y: -0.032, rx: 0.198, rz: 0.137, rip: 0.026 }
+  ], 20, MAT.hoodie, { ripFreq: 7 });
+  hem.add(hemFlare);
+  hem.add(outline(hemFlare, 1.03));
+  const hemRing = loft([
+    { y: -0.032, rx: 0.196, rz: 0.136 },
+    { y: -0.048, rx: 0.194, rz: 0.134 }
+  ], 20, MAT.hoodieDark, { ripFreq: 7 });
+  hem.add(hemRing);
   parts.hemRing = hemRing;
 
-  /* ---------------- chest: shoulders counter-rotated 35° --------------- */
+  /* ---------- chest: shoulders counter-rotated ---------- */
   const chest = new THREE.Group();
   chest.name = 'chest';
   chest.position.set(0, 0.10, 0);
@@ -5164,191 +5402,402 @@ function buildRider() {
   torso.add(chest);
   parts.chest = chest;
 
-  /* the oversized body of the hoodie */
-  const body = pMesh(new THREE.CylinderGeometry(0.232, 0.252, 0.30, 14, 1), MAT.hoodie, 0, 0.145, 0);
-  body.scale.z = 0.90;
+  /* the oversized body of the hoodie: waist in, shoulders out, folds */
+  const bodyRings = [
+    { y: -0.040, rx: 0.170, rz: 0.120, rip: 0.012 },
+    { y: 0.020, rx: 0.174, rz: 0.122, rip: 0.016 },
+    { y: 0.100, rx: 0.180, rz: 0.125, rip: 0.018 },
+    { y: 0.170, rx: 0.188, rz: 0.128, rip: 0.014 },
+    { y: 0.240, rx: 0.194, rz: 0.131, rip: 0.010 },
+    { y: 0.278, rx: 0.184, rz: 0.124 },
+    { y: 0.304, rx: 0.146, rz: 0.106 },
+    { y: 0.320, rx: 0.104, rz: 0.088 }
+  ];
+  const body = loft(bodyRings, 20, MAT.hoodie, { ripFreq: 6, phase: 0.4 });
   chest.add(body);
-  const chestPanel = pMesh(new THREE.CylinderGeometry(0.206, 0.232, 0.16, 14, 1, true), MAT.hoodieLight, 0, 0.205, 0);
-  chestPanel.scale.z = 0.905;
-  chest.add(chestPanel);
-  /* the hoodie's baggy shoulder line */
-  const yoke = sphereMesh(0.245, MAT.hoodie, 14, 10);
-  yoke.scale.set(1.0, 0.52, 0.92);
-  yoke.position.set(0, 0.285, 0);
+  chest.add(outline(body, 1.04));
+
+  /* a yoke across the shoulders, so the sleeve joins are not a step */
+  const yoke = sphereMesh(0.196, MAT.hoodie, 18, 12);
+  yoke.scale.set(1.0, 0.42, 0.66);
+  yoke.position.set(0, 0.268, 0);
   chest.add(yoke);
 
-  /* hood bunched behind the neck */
-  const hood = sphereMesh(0.165, MAT.hoodieDark, 14, 10);
-  hood.scale.set(1, 0.74, 0.94);
-  hood.position.set(0, 0.335, -0.125);
+  /* the hood itself: a bunched collar behind the neck, and its inner lip */
+  const hood = new THREE.Group();
+  hood.position.set(0, 0.330, -0.062);
   chest.add(hood);
   parts.hood = hood;
-  const hoodLip = sphereMesh(0.108, MAT.hoodie, 12, 8);
-  hoodLip.scale.set(1.25, 0.5, 0.8);
-  hoodLip.position.set(0, 0.35, -0.045);
-  chest.add(hoodLip);
+  const hoodCrescent = new THREE.Mesh(
+    new THREE.TorusGeometry(0.100, 0.050, 8, 18, Math.PI * 1.15), MAT.hoodieDark);
+  hoodCrescent.rotation.set(Math.PI / 2, 0, Math.PI * 0.425);
+  hoodCrescent.scale.set(1.0, 1.0, 0.86);
+  hood.add(hoodCrescent);
+  const hoodMass = loft([
+    { y: 0.020, rx: 0.120, rz: 0.082, cz: -0.056 },
+    { y: -0.030, rx: 0.132, rz: 0.093, cz: -0.068, rip: 0.03 },
+    { y: -0.080, rx: 0.126, rz: 0.089, cz: -0.066, rip: 0.04 },
+    { y: -0.115, rx: 0.101, rz: 0.072, cz: -0.054 }
+  ], 16, MAT.hoodie, { ripFreq: 5 });
+  hood.add(hoodMass);
+  const hoodLip = new THREE.Mesh(
+    new THREE.TorusGeometry(0.086, 0.030, 6, 16, Math.PI * 1.35), MAT.hoodieLight);
+  hoodLip.rotation.set(Math.PI / 2, 0, Math.PI * 0.325);
+  hoodLip.position.set(0, 0.018, 0.030);
+  hood.add(hoodLip);
   parts.hoodLip = hoodLip;
 
-  /* collar and neck */
-  chest.add(pMesh(new THREE.CylinderGeometry(0.098, 0.128, 0.085, 12, 1, true), MAT.hoodieDark, 0, 0.355, 0.004));
-  chest.add(pMesh(new THREE.CylinderGeometry(0.048, 0.054, 0.11, 10), MAT.skinShade, 0, 0.375, 0));
+  /* ribbed collar, and the drawstrings hanging out of it */
+  const collar = loft([
+    { y: 0.330, rx: 0.104, rz: 0.092 },
+    { y: 0.356, rx: 0.096, rz: 0.086 }
+  ], 16, MAT.hoodieDark);
+  chest.add(collar);
+  for (const sx of [-1, 1]) {
+    const cord = capsuleMesh(0.0075, 0.115, MAT.cord, 6);
+    cord.position.set(sx * 0.036, 0.292, 0.098);
+    cord.rotation.x = 0.16;
+    chest.add(cord);
+    const bead = sphereMesh(0.010, MAT.hoodieDark, 8, 6);
+    bead.position.set(sx * 0.038, 0.236, 0.104);
+    chest.add(bead);
+  }
 
-  /* ---------------- head: turned back to face downhill ----------------- */
+  /* neck */
+  const neck = loft([
+    { y: 0.310, rx: 0.052, rz: 0.050 },
+    { y: 0.360, rx: 0.048, rz: 0.047 },
+    { y: 0.404, rx: 0.046, rz: 0.045 }
+  ], 12, MAT.skinShade, { caps: 'none' });
+  chest.add(neck);
+
+  /* =================== head ========================================= */
   const head = new THREE.Group();
   head.name = 'head';
-  head.position.set(0, 0.355, 0.004);
+  head.position.set(0, 0.408, 0.004);
+  head.scale.setScalar(1.12);            // the reference is stylised: a head that carries a face
   chest.add(head);
   parts.head = head;
 
-  const skull = sphereMesh(0.158, MAT.skin, 18, 14);
-  skull.scale.set(1, 1.04, 0.98);
-  skull.position.set(0, 0.092, 0);
+  /* skull: the cranium, and a jaw that tapers to a chin in front */
+  const skull = sphereMesh(0.104, MAT.skin, 20, 16);
+  skull.scale.set(0.98, 1.06, 1.00);
+  skull.position.set(0, 0.088, -0.004);
   head.add(skull);
-  const jaw = sphereMesh(0.117, MAT.skin, 14, 10);
-  jaw.scale.set(0.94, 0.90, 0.95);
-  jaw.position.set(0, 0.006, 0.024);
+  const jaw = loft([
+    { y: 0.092, rx: 0.093, rz: 0.091, cz: 0.004 },
+    { y: 0.040, rx: 0.085, rz: 0.090, cz: 0.010 },
+    { y: -0.006, rx: 0.070, rz: 0.083, cz: 0.015 },
+    { y: -0.040, rx: 0.049, rz: 0.059, cz: 0.015 },
+    { y: -0.062, rx: 0.026, rz: 0.035, cz: 0.011 }
+  ], 18, MAT.skin);
   head.add(jaw);
 
-  /* face — only really seen if the camera swings around, but she has one */
-  for (const sx of [-1, 1]) {
-    const eye = sphereMesh(0.034, MAT.eye, 12, 10);
-    eye.scale.set(0.88, 1.16, 0.55);
-    eye.position.set(sx * 0.061, 0.055, 0.142);
-    head.add(eye);
-    const shine = sphereMesh(0.008, MAT.sock, 8, 6);
-    shine.position.set(sx * 0.067, 0.072, 0.158);
-    head.add(shine);
-  }
-  const mouth = sphereMesh(0.014, MAT.mouth, 8, 6);
-  mouth.scale.set(1.6, 0.6, 0.42);
-  mouth.position.set(0, -0.028, 0.146);
-  head.add(mouth);
+  /* a small nose at the front of the jaw taper */
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.0115, 0.030, 4), MAT.skin);
+  nose.rotation.set(Math.PI * 0.52, Math.PI * 0.25, 0);
+  nose.position.set(0, 0.046, 0.089);
+  head.add(nose);
 
-  /* ---------------- hair: a bob built from layered strands ------------- */
+  /* ears — flattened shells, visible from the side, which is the angle the
+     close shot and every profile in the reference are seen from */
+  for (const sx of [-1, 1]) {
+    const ear = sphereMesh(0.033, MAT.skin, 10, 8);
+    ear.scale.set(0.44, 1.05, 0.74);
+    ear.position.set(sx * 0.099, 0.058, 0.000);
+    ear.rotation.z = sx * 0.16;
+    head.add(ear);
+    const inner = sphereMesh(0.019, MAT.skinShade, 8, 6);
+    inner.scale.set(0.30, 0.95, 0.62);
+    inner.position.set(sx * 0.104, 0.060, 0.000);
+    head.add(inner);
+  }
+
+  /* face: almond eyes with a lash line, brows, a small mouth */
+  for (const sx of [-1, 1]) {
+    const white = sphereMesh(0.0255, MAT.eyeWhite, 12, 10);
+    white.scale.set(1.02, 0.62, 0.34);
+    white.position.set(sx * 0.043, 0.050, 0.080);
+    head.add(white);
+    const iris = sphereMesh(0.0130, MAT.eye, 12, 10);
+    iris.scale.set(0.90, 1.15, 0.32);
+    iris.position.set(sx * 0.042, 0.049, 0.088);
+    head.add(iris);
+    const shine = sphereMesh(0.0045, MAT.eyeShine, 6, 6);
+    shine.position.set(sx * 0.045, 0.058, 0.096);
+    head.add(shine);
+    const lash = boxMesh(0.0155, 0.0045, 0.008, MAT.eyeLash);
+    lash.position.set(sx * 0.044, 0.065, 0.089);
+    lash.rotation.z = sx * -0.22;
+    head.add(lash);
+    const brow = boxMesh(0.028, 0.0050, 0.008, MAT.hair);
+    brow.position.set(sx * 0.043, 0.079, 0.084);
+    brow.rotation.z = sx * -0.12;
+    head.add(brow);
+    /* the cheek and eye-socket shade that keeps a flat face from reading flat */
+    const cheek = sphereMesh(0.016, MAT.skinShade, 8, 6);
+    cheek.scale.set(1.1, 0.7, 0.35);
+    cheek.position.set(sx * 0.058, 0.028, 0.076);
+    head.add(cheek);
+  }
+  const mouth = sphereMesh(0.011, MAT.mouth, 8, 6);
+  mouth.scale.set(2.0, 0.5, 0.34);
+  mouth.position.set(0, -0.002, 0.092);
+  head.add(mouth);
+  /* the shadow under the lip is what makes a mouth read at this size */
+  const lipShade = sphereMesh(0.008, MAT.skinShade, 6, 6);
+  lipShade.scale.set(2.2, 0.55, 0.3);
+  lipShade.position.set(0, -0.014, 0.090);
+  head.add(lipShade);
+  /* the nose: a wedge of shade, not a cone sticking out of her face */
+  const noseShade = sphereMesh(0.0095, MAT.skinShade, 8, 6);
+  noseShade.scale.set(0.75, 1.25, 0.7);
+  noseShade.position.set(0, 0.030, 0.088);
+  head.add(noseShade);
+
+  /* =================== hair: a bob, not a helmet ===================== */
   const hair = new THREE.Group();
   hair.name = 'hair';
   head.add(hair);
   parts.hair = hair;
 
-  /* the skull under the strands — deliberately low-poly under the layers */
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.166, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-    MAT.hair
-  );
-  cap.position.set(0, 0.095, -0.012);
-  cap.scale.set(1.02, 1.03, 1.04);
-  hair.add(cap);
+  const HR = 0.113;                      // the radius the strands grow from
 
-  /* one tapered strand hanging on the skull: where it grows, how long,
-     how thick, and which of the three browns it is */
-  function strand(yaw, tilt, len, rad, mat, flare) {
-    const g = new THREE.Group();
-    const R = 0.168;
-    g.position.set(Math.sin(yaw) * Math.cos(tilt) * R,
-                   Math.sin(tilt) * R + 0.095,
-                   Math.cos(yaw) * Math.cos(tilt) * R - 0.012);
-    g.rotation.order = 'YXZ';
-    g.rotation.y = yaw;
-    g.rotation.x = tilt * 0.5 + (flare || 0);
-    const bodyG = capsuleMesh(rad, len, mat, 7);
-    bodyG.position.set(0, -len * 0.42, 0);
-    g.add(bodyG);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.95, rad * 2.4, 7), mat);
-    tip.rotation.x = Math.PI;
-    tip.position.set(0, -len * 0.92, 0);
-    g.add(tip);
-    return g;
+  /* --- the surface the hair is made of -------------------------------
+     Every point is two numbers: how far round the head (th, 0 = the face)
+     and how far down the bob (v, 0 = the crown, 1 = the tip). Above the
+     ears that is a sphere; below them it is a skirt that hangs, which is
+     what lets a chin-length bob pass under a jaw that a sphere cannot. */
+  const HC = { y: 0.086, z: -0.004, r: 0.116 };         // the skull under the hair
+  const tipAt = (face) => {
+    if (face < 0.80) return -0.020;                     // the hairline over the brow
+    /* the ear is not covered: the bob is cut back around it, which is also
+       what gives the profile its shape */
+    const ear = 1 - smoothstep(0.0, 0.34, Math.abs(face - 1.14));
+    const t = smoothstep(0.80, 2.55, face);
+    return -0.026 - 0.060 * t + 0.044 * ear;
+  };
+  function hairPoint(th, v, out) {
+    const face = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
+    const tip = tipAt(face);
+    let y, r;
+    if (v < 0.55) {
+      const phi = (v / 0.55) * (Math.PI * 0.5);          // 0 = the pole, no hole
+      y = HC.y + Math.cos(phi) * HC.r;
+      r = Math.sin(phi) * HC.r;
+    } else {
+      const f = (v - 0.55) / 0.45;
+      y = HC.y + (tip - HC.y) * f;
+      r = HC.r * (1.0 + 0.016 * Math.sin(f * Math.PI * 0.75) + 0.006 * f);
+      /* the tip turns under, so the edge is a point and not a cut sheet */
+      if (f > 0.70) r *= 1 - 0.26 * Math.pow((f - 0.70) / 0.30, 1.4);
+    }
+    return out.set(Math.sin(th) * r, y, Math.cos(th) * r + HC.z);
+  }
+  const _hp = new THREE.Vector3();
+
+  /* --- the shell: one grid, with the face's arc simply not painted --- */
+  const SEGA = 54, ROWS = 14;
+  const shellPos = [], shellIdx = [];
+  for (let i = 0; i <= SEGA; i++) {
+    const th = (i / SEGA) * Math.PI * 2 - Math.PI;
+    for (let j = 0; j <= ROWS; j++) {
+      hairPoint(th, j / ROWS, _hp);
+      shellPos.push(_hp.x, _hp.y, _hp.z);
+    }
+  }
+  for (let i = 0; i < SEGA; i++) {
+    const th0 = (i / SEGA) * Math.PI * 2 - Math.PI;
+    const th1 = ((i + 1) / SEGA) * Math.PI * 2 - Math.PI;
+    const face = Math.min(Math.abs(th0), Math.abs(th1));
+    for (let j = 0; j < ROWS; j++) {
+      const v = j / ROWS;
+      /* leave her face open: the opening is narrow at the brow and wider at
+         the jaw, so the hair frames her face instead of walling it off */
+      if (v > 0.50 && face < 0.34 + 0.92 * v) continue;
+      const a = i * (ROWS + 1) + j, b = a + 1;
+      const c = (i + 1) * (ROWS + 1) + j, d = c + 1;
+      shellIdx.push(a, c, b, b, c, d);
+    }
+  }
+  const shellGeo = new THREE.BufferGeometry();
+  shellGeo.setAttribute('position', new THREE.Float32BufferAttribute(shellPos, 3));
+  shellGeo.setIndex(shellIdx);
+  shellGeo.computeVertexNormals();
+  const shell = new THREE.Mesh(shellGeo, MAT.hairShell);
+  hair.add(shell);
+  /* no outline hull on the hair: the bob is open at the face, and the back
+     side of a hull that size reads as a black bar across her brow */
+  parts.hairBack = shell;
+
+  /* a second wall, tucked in behind the first and wound the other way: the
+     bob is a shell of hair, and without a back wall the inside of it shows
+     as a dark hole the moment she turns her head */
+  const innerPos = [];
+  for (let i = 0; i < shellPos.length; i += 3) {
+    innerPos.push(HC ? (shellPos[i] * 0.90) : shellPos[i],
+                  HC.y + (shellPos[i + 1] - HC.y) * 0.94,
+                  HC.z + (shellPos[i + 2] - HC.z) * 0.90);
+  }
+  const innerIdx = [];
+  for (let i = 0; i < shellIdx.length; i += 3) innerIdx.push(shellIdx[i], shellIdx[i + 2], shellIdx[i + 1]);
+  const innerGeo = new THREE.BufferGeometry();
+  innerGeo.setAttribute('position', new THREE.Float32BufferAttribute(innerPos, 3));
+  innerGeo.setIndex(innerIdx);
+  innerGeo.computeVertexNormals();
+  hair.add(new THREE.Mesh(innerGeo, MAT.hairInner));
+
+  /* --- the ribbons: strands lying on that shell, tips pointed --------
+     Each is a tapered strip from a little past the crown to a little past
+     the shell's edge, so the bob reads as hair with strands over it rather
+     than one smooth helmet. These are the objects the pose blender sways. */
+  function hairRibbon(th, v0, v1, wid, mat, lift) {
+    const pts = [], widths = [];
+    const steps = 6;
+    for (let k = 0; k <= steps; k++) {
+      const f = k / steps;
+      const v = v0 + (v1 - v0) * f;
+      hairPoint(th + 0.03 * f, v, _hp);
+      const grow = 1 + (lift || 0.006) / Math.max(0.05, HC.r);
+      pts.push([_hp.x * grow, _hp.y, (_hp.z - HC.z) * grow + HC.z]);
+      widths.push(wid * (k === steps ? 0.10 : (1 - 0.55 * Math.pow(f, 2.2))));
+    }
+    return new THREE.Mesh(lock(pts, widths, mat, 0.009).geometry, mat);
   }
 
-  /* the curtain of the bob: nine strands round the back and sides */
-  const BACK = [
-    [-2.62, 0.20, 0.20, 0.050, MAT.hairDark],
-    [-2.10, 0.10, 0.25, 0.056, MAT.hair],
-    [-1.56, 0.04, 0.27, 0.058, MAT.hairLight],
-    [-1.05, 0.06, 0.26, 0.056, MAT.hair],
-    [-0.52, 0.12, 0.22, 0.050, MAT.hairDark],
-    [0.52, 0.12, 0.22, 0.050, MAT.hairDark],
-    [1.05, 0.06, 0.26, 0.056, MAT.hair],
-    [1.56, 0.04, 0.27, 0.058, MAT.hairLight],
-    [2.10, 0.10, 0.25, 0.056, MAT.hair],
-    [2.62, 0.20, 0.20, 0.050, MAT.hairDark]
-  ];
   parts.hairStrands = [];
-  for (const [yaw, tilt, len, rad, mat] of BACK) {
-    const st = strand(yaw, tilt, len, rad, mat, 0.16);
-    hair.add(st);
-    parts.hairStrands.push(st);
+  const strandPlan = [
+    [-2.95, 0.10, 1.02, 0.030, MAT.hairDark],
+    [-2.45, 0.08, 1.06, 0.034, MAT.hair],
+    [-1.98, 0.06, 1.03, 0.031, MAT.hairLight],
+    [-1.52, 0.05, 1.00, 0.033, MAT.hair],
+    [-1.10, 0.06, 0.96, 0.028, MAT.hairDark],
+    [1.10, 0.06, 0.96, 0.028, MAT.hairDark],
+    [1.52, 0.05, 1.00, 0.033, MAT.hair],
+    [1.98, 0.06, 1.03, 0.031, MAT.hairLight],
+    [2.45, 0.08, 1.06, 0.034, MAT.hair],
+    [2.95, 0.10, 1.02, 0.030, MAT.hairDark]
+  ];
+  for (const [th, v0, v1, wid, mat] of strandPlan) {
+    const g = new THREE.Group();
+    g.userData.restX = 0;
+    g.add(hairRibbon(th, v0, v1, wid, mat, 0.005));
+    hair.add(g);
+    parts.hairStrands.push(g);
   }
 
-  /* the fringe: five short strands swept across her brow */
-  const FRINGE = [[-0.62, 0.62, 0.15, 0.048, MAT.hair], [-0.28, 0.72, 0.17, 0.050, MAT.hairLight],
-                  [0.02, 0.76, 0.16, 0.046, MAT.hair], [0.32, 0.70, 0.15, 0.048, MAT.hairDark],
-                  [0.66, 0.60, 0.14, 0.044, MAT.hair]];
-  for (const [yaw, tilt, len, rad, mat] of FRINGE) {
-    hair.add(strand(yaw, tilt, len, rad, mat, -0.85));
+  /* --- the fringe: five locks swept from a side part across her brow -- */
+  const fringePlan = [
+    [-0.82, 0.28, 0.38, 0.028, MAT.hairLight],
+    [-0.50, 0.25, 0.41, 0.030, MAT.hairLight],
+    [-0.18, 0.23, 0.39, 0.028, MAT.hair],
+    [0.14, 0.25, 0.36, 0.026, MAT.hairLight],
+    [0.46, 0.28, 0.34, 0.024, MAT.hair]
+  ];
+  for (const [th, v0, v1, wid, mat] of fringePlan) {
+    hair.add(hairRibbon(th, v0, v1, wid, mat, 0.016));
+    /* a finer pale lock laid over each one: the fringe is the part of the bob
+       that faces the sky, so it is where the light actually lands */
+    hair.add(hairRibbon(th + 0.03, v0 + 0.04, v1 - 0.03, wid * 0.55, MAT.hairLight, 0.026));
+    hair.add(hairRibbon(th + 0.05, v1 - 0.06, v1 + 0.02, wid * 0.80, MAT.hairLight, 0.030));
   }
 
-  /* three lighter strands laid over the crown — the highlights */
-  for (const [yaw, tilt, len, rad] of [[-0.55, 1.05, 0.17, 0.040], [0.10, 1.15, 0.19, 0.036], [0.62, 1.00, 0.16, 0.038]]) {
-    hair.add(strand(yaw, tilt, len, rad, MAT.hairLight, -0.5));
+  /* --- highlights laid over the crown ------------------------------- */
+  for (const [th, v0, v1, wid] of [[-0.52, 0.10, 0.50, 0.026], [-0.06, 0.06, 0.52, 0.024], [0.44, 0.12, 0.48, 0.022]]) {
+    hair.add(hairRibbon(th, v0, v1, wid, MAT.hairLight, 0.011));
   }
 
-  /* the mass at the back of the bob, and the nape underneath it */
-  const back = sphereMesh(0.163, MAT.hair, 14, 10);
-  back.scale.set(1.0, 0.90, 0.84);
-  back.position.set(0, -0.014, -0.062);
-  hair.add(back);
-  parts.hairBack = back;
-  const nape = sphereMesh(0.135, MAT.hairDark, 12, 8);
-  nape.scale.set(1.02, 0.66, 0.74);
-  nape.position.set(0, -0.105, -0.050);
+  /* --- a nape under the shell, so its inside never shows ------------ */
+  const nape = loft([
+    { y: 0.020, rx: 0.070, rz: 0.068, cz: -0.026 },
+    { y: -0.040, rx: 0.064, rz: 0.062, cz: -0.030 },
+    { y: -0.090, rx: 0.046, rz: 0.044, cz: -0.026 }
+  ], 12, MAT.hairDark);
   hair.add(nape);
   parts.hairNape = nape;
 
-  /* two long locks framing the cheeks */
+  /* --- two locks framing the cheeks, longer than the bob ------------ */
   parts.hairLocks = [];
   for (const sx of [-1, 1]) {
-    const lock = capsuleMesh(0.050, 0.27, MAT.hair, 8);
-    lock.position.set(sx * 0.150, -0.055, 0.010);
-    lock.rotation.z = sx * 0.09;
-    hair.add(lock);
-    parts.hairLocks.push(lock);
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.10, 7), MAT.hairLight);
-    tip.rotation.x = Math.PI;
-    tip.position.set(sx * 0.156, -0.196, 0.024);
-    hair.add(tip);
+    const g = new THREE.Group();
+    g.userData.restX = 0;
+    g.add(hairRibbon(sx * 0.92, 0.52, 1.16, 0.032, MAT.hair, 0.010));
+    hair.add(g);
+    parts.hairLocks.push(g);
   }
 
-  /* ---------------- arms: out to both sides, elbows softly bent -------- */
+  /* =================== arms ========================================= */
   function buildArm(side) {
     const arm = new THREE.Group();
     arm.name = side < 0 ? 'leftArm' : 'rightArm';
-    arm.position.set(side * 0.238, 0.262, 0);
+    arm.position.set(side * 0.178, 0.262, 0);
     arm.rotation.order = 'YXZ';
-    arm.rotation.z = side * 0.55;          // out from the body
-    arm.rotation.x = -0.10;                // just behind the shoulder line
+    arm.rotation.z = side * 0.52;
+    arm.rotation.x = -0.10;
     arm.rotation.y = side * 0.10;
 
-    /* baggy hoodie sleeve */
-    const sleeve = capsuleMesh(0.098, 0.30, MAT.hoodie, 12);
-    sleeve.position.set(0, -0.145, 0);
+    /* baggy upper sleeve, with folds where it hangs */
+    const sleeve = loft([
+      { y: 0.030, rx: 0.064, rz: 0.062 },
+      { y: -0.020, rx: 0.066, rz: 0.064, rip: 0.026 },
+      { y: -0.090, rx: 0.060, rz: 0.058, rip: 0.030 },
+      { y: -0.170, rx: 0.054, rz: 0.052, rip: 0.026 },
+      { y: -0.250, rx: 0.049, rz: 0.047, rip: 0.018 },
+      { y: -0.285, rx: 0.046, rz: 0.044 }
+    ], 14, MAT.hoodie, { ripFreq: 5, phase: side });
     arm.add(sleeve);
-    const cuff = pMesh(new THREE.CylinderGeometry(0.088, 0.078, 0.055, 10), MAT.hoodieDark, 0, -0.282, 0);
+    arm.add(outline(sleeve, 1.045));
+
+    /* ribbed cuff */
+    const cuff = loft([
+      { y: -0.285, rx: 0.046, rz: 0.044 },
+      { y: -0.305, rx: 0.043, rz: 0.041 },
+      { y: -0.330, rx: 0.041, rz: 0.039 }
+    ], 12, MAT.hoodieDark);
     arm.add(cuff);
 
     const forearm = new THREE.Group();
-    forearm.position.set(0, -0.30, 0);
-    forearm.rotation.x = 0.22;             // elbow, slightly bent
-    const lower = capsuleMesh(0.082, 0.25, MAT.hoodie, 12);
-    lower.position.set(0, -0.115, 0);
+    forearm.position.set(0, -0.302, 0);
+    forearm.rotation.x = 0.36;
+
+    const lower = loft([
+      { y: 0.006, rx: 0.041, rz: 0.039 },
+      { y: -0.070, rx: 0.038, rz: 0.036, rip: 0.020 },
+      { y: -0.150, rx: 0.035, rz: 0.033, rip: 0.016 },
+      { y: -0.196, rx: 0.033, rz: 0.031 }
+    ], 12, MAT.hoodie, { ripFreq: 5, phase: side * 2 });
     forearm.add(lower);
-    const wrist = pMesh(new THREE.CylinderGeometry(0.062, 0.058, 0.04, 10), MAT.hoodieDark, 0, -0.235, 0);
+    forearm.add(outline(lower, 1.05));
+
+    /* wrist cuff, then the hand */
+    const wrist = loft([
+      { y: -0.186, rx: 0.034, rz: 0.032 },
+      { y: -0.206, rx: 0.031, rz: 0.029 }
+    ], 12, MAT.hoodieDark);
     forearm.add(wrist);
-    const hand = sphereMesh(0.056, MAT.skin, 10, 8);
-    hand.scale.set(0.9, 1.05, 0.72);
-    hand.position.set(0, -0.285, 0.004);
+
+    const hand = new THREE.Group();
+    hand.position.set(0, -0.250, 0);
+    hand.rotation.x = -0.20;
     forearm.add(hand);
-    arm.add(forearm);
+    const palm = loft([
+      { y: 0.004, rx: 0.028, rz: 0.022 },
+      { y: -0.032, rx: 0.032, rz: 0.021 },
+      { y: -0.070, rx: 0.029, rz: 0.018 }
+    ], 10, MAT.skin);
+    hand.add(palm);
+    /* four fingers, softly curled, and a thumb across the top */
+    for (let i = 0; i < 4; i++) {
+      const f = (i - 1.5) / 1.5;
+      const finger = capsuleMesh(0.0075, 0.044 - Math.abs(f) * 0.010, MAT.skin, 6);
+      finger.position.set(f * 0.017, -0.078, 0.002 - Math.abs(f) * 0.002);
+      finger.rotation.x = 0.30 + Math.abs(f) * 0.10;
+      hand.add(finger);
+    }
+    const thumb = capsuleMesh(0.0085, 0.036, MAT.skin, 6);
+    thumb.position.set(side * 0.024, -0.040, 0.012);
+    thumb.rotation.set(0.5, 0, side * -0.7);
+    hand.add(thumb);
 
     arm.userData.forearm = forearm;
     arm.userData.hand = hand;
@@ -5359,7 +5808,10 @@ function buildRider() {
   chest.add(parts.leftArm, parts.rightArm);
 
   root.traverse((o) => {
-    if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; }
+    if (o.isMesh) {
+      o.castShadow = !o.userData.outline;
+      o.receiveShadow = false;
+    }
   });
   return { root, parts };
 }
@@ -6007,7 +6459,7 @@ function poseTargets(dt) {
 
   /* arms: wide for balance, one up and one down through a carve,
      both to the sky at the finish */
-  const spread = 0.26 + 0.30 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck + 0.62 * manual;
+  const spread = 0.17 + 0.15 * sp + 0.42 * air + 0.22 * out - 0.26 * tuck + 0.62 * manual;
   TP.armLZ = -spread + lean * 0.32 - 2.15 * up + 0.05 * flutter * sp + 0.05 * buzzA * buzz;
   TP.armRZ = spread + lean * 0.32 + 2.15 * up - 0.05 * flutter * sp - 0.05 * buzzA * buzz;
   TP.armLX = -0.22 * sp - 0.28 * air + 0.10 * up + 0.26 * out - 0.30 * tuck - 0.16 * manual;
@@ -6114,7 +6566,7 @@ function applyPose() {
   for (let i = 0; i < RIG.hairStrands.length; i++) {
     const st = RIG.hairStrands[i];
     st.rotation.z = (i % 2 ? 1 : -1) * POSE.hairZ * 0.5;
-    st.rotation.x += POSE.hairX * 0.06;
+    st.rotation.x = (st.userData.restX || 0) + POSE.hairX * 0.06;
   }
 }
 
@@ -11195,8 +11647,18 @@ const SHOT_FRAMES = {
      in it and the board is not lost under a yellow line */
   start: { t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95 },
   '8s': { t: 8, distance: 134.88, speed: 24.32, renGap: 20.26, renLateral: 0.41, lateral: 0.41 },
-  '16s': { t: 16, distance: 352.45, speed: 28.06, renGap: 15.52, renLateral: -2.77, lateral: 0 }
+  '16s': { t: 16, distance: 352.45, speed: 28.06, renGap: 15.52, renLateral: -2.77, lateral: 0 },
+  /* Part 4: the close pass — the same recorded instant as 8 s, with the lens
+     brought in to a three-quarter view so her face, ear, hair, hood, sleeves
+     and hands can actually be looked at. The rider is judged from this and
+     from the chase frame; both come out of the same frozen state. */
+  close: {
+    t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95,
+    cam: { ahead: 1.46, side: 1.62, up: 1.14, lookUp: 0.86, fov: 46 }
+  }
 };
+GAME.shotFrames = SHOT_FRAMES;
+
 const SHOT = {
   active: false,
   frozen: false,
@@ -11220,7 +11682,8 @@ function parseShotRequest(search) {
   const key =
     (raw === '0' || raw === 'start') ? 'start' :
     (raw === '8' || raw === '8s' || raw === 'eight') ? '8s' :
-    (raw === '16' || raw === '16s' || raw === 'sixteen') ? '16s' : null;
+    (raw === '16' || raw === '16s' || raw === 'sixteen') ? '16s' :
+    (raw === 'close' || raw === 'c') ? 'close' : null;
   if (!key) return null;
   return {
     key,
@@ -11316,6 +11779,29 @@ function applyShot(key, options) {
   CAM.snap = true;                       // the rig snaps instead of easing
   if (typeof placeChaseCamera === 'function') placeChaseCamera(1 / 60);
   camera.updateMatrixWorld(true);
+
+  /* Part 4: a frame may bring the lens in close instead of chasing her —
+     a three-quarter view, so the face, the ear and the hair are on the
+     record and not just the back of her head */
+  if (frame.cam) {
+    const c = frame.cam;
+    const ry = playerGroup.rotation.y;
+    const fx = Math.sin(ry), fz = Math.cos(ry);
+    const rx = fz, rz = -fx;                        // the road's right-hand side
+    camera.position.set(
+      playerGroup.position.x + fx * c.ahead + rx * c.side,
+      playerGroup.position.y + c.up,
+      playerGroup.position.z + fz * c.ahead + rz * c.side
+    );
+    camera.fov = c.fov || 46;
+    camera.updateProjectionMatrix();
+    camera.lookAt(
+      playerGroup.position.x + fx * (c.lookAhead || 0),
+      playerGroup.position.y + c.lookUp,
+      playerGroup.position.z + fz * (c.lookAhead || 0)
+    );
+    camera.updateMatrixWorld(true);
+  }
   sky.position.copy(camera.position);
   for (let i = 0; i < skyClouds.length; i++) {
     const c = skyClouds[i];

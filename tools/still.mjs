@@ -623,6 +623,7 @@ function projectVec(v, out){
   out.w = v4a.w;
   return true;
 }
+const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3(), _nrm = new THREE.Vector3(), _toCam = new THREE.Vector3();
 const toLin = (b) => { const v = b / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
 const texPixelCache = new Map();
 function texPixelsOf(tex) {
@@ -745,6 +746,16 @@ function drawMesh(mesh, albedo, useVertexColor, bias=0, toon=false, tex=null){
     }
     const area = (pB.x-pA.x)*(pC.y-pA.y)-(pC.x-pA.x)*(pB.y-pA.y);
     if (Math.abs(area) < 1e-9) continue;
+    /* side: the outline is a hull drawn back-faces-only, so the faces that
+       point at the camera are skipped — the same culling WebGL does */
+    const sideMode = mesh.material && mesh.material.side;
+    if (sideMode === THREE.BackSide || sideMode === THREE.DoubleSide) {
+      _e1.subVectors(B, A); _e2.subVectors(Cc, A); _nrm.crossVectors(_e1, _e2);
+      _toCam.subVectors(camPos, A);
+      const facing = _nrm.dot(_toCam);
+      if (sideMode === THREE.BackSide && facing > 0) continue;
+      if (sideMode === THREE.FrontSide && facing < 0) continue;
+    }
     const inv = 1/area;
     for (let y=minY;y<=maxY;y++){
       for (let x=minX;x<=maxX;x++){

@@ -161,6 +161,42 @@ under every car. Fog: `#d2ecfb`, 420 → 2900 m, so the near ridges keep theirs.
 `node tools/p2check.mjs` is the gate — 33 checks over the inks, the rig and the
 rendered still.
 
+## 11b. Part 4 — the rider
+
+She used to be eight nodes and a few capsules. She is now built: a skull and a
+jaw that tapers to a chin, ears, a nose, eyes with a lash and a highlight, hair
+that is a bob rather than a helmet, a hoodie with a hood, drawstrings, cuffs and
+a hem that flares when she carves, hands with fingers, shoes with soles. Every
+handle the rest of the game reaches for is unchanged — the pose rig, the mirror,
+`browserverify` — because the rebuild kept the contract and replaced what hangs
+under it.
+
+| | ink | built from |
+| --- | --- | --- |
+| skin | `#f6dcc6`, shade `#e4b9a2` | skull sphere + a lofted jaw, ears, small nose, a shade wedge under the lip |
+| hair | `#6b4a30`, dark `#4d3322`, light `#a87c50` | a parametric shell cut back at the ears, plus 10 strands, 5 fringe locks, 3 highlights, 2 cheek locks and a nape |
+| hoodie | `#3f63a4`, dark `#2c4a80`, light `#6a8fc9` | a lofted body with folds, a yoke, a hood, sleeves with cuffs, a hem that swings |
+| shorts / socks / shoes | `#1b1e24` / `#f4f7f8` / `#14161a` | lofted, with the sole white `#d9dde1` |
+
+The two bugs behind the look, and what fixed them:
+
+- **the black bar across her brow** was the *outline hull* of the hair: a
+  BackSide copy of an open shell reads as its own inside, and from the close
+  lens that inside sat exactly on her eyes. The bob is open at the face, so it
+  gets no hull; the shading steps do the work instead. Nothing else in the
+  gates could see it, so `p4check` measures the brow band.
+- **the pipe arms and the floating body** were three things: sleeve radii that
+  were wider than her thigh, loft ends left uncapped so an open ring read as a
+  cut pipe, and joints whose outline caps drew a dark seam at the knee. Sleeves
+  are now arm-sized, `loft()` caps its ends (or is told which end not to), and
+  the thigh and calf each cap only at the outside.
+
+`?shot=close` (or `node tools/shots.mjs close`) seats the same frozen state as
+the 8 s frame and brings the lens in to a three-quarter pass at 2.5 m, so her
+face, ear, hair, hood and hands can be looked at side by side with the chase
+frames. `node tools/p4check.mjs` is the gate — 39 checks over the rig, the
+joints, the inks, the close frame and the rendered still.
+
 ## 12. Gap table — current 8 s still vs the closest reference frame
 
 Closest reference: page 1 (0:00.4, the start) for composition and page 2
