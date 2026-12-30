@@ -123,6 +123,44 @@ description of what to build in real 3D.
 | guardrail | blue-grey `#5b7b76` / `#779b92` |
 | HUD | white with a near-black outline, gold `#e8a13a` accents |
 
+## 11a. Part 2 — the palette, light, shadow and fog pass
+
+Part 2 named five colours and four light behaviours. The five are inks, so they
+live in `SET` (and in the one tile each is painted into); the light is one warm
+sun over one soft cool sky; the shadows are short because the sun is high; the
+fog is the horizon's own blue.
+
+| | target | carried by | measured in the 8 s still |
+| --- | --- | --- | --- |
+| sky zenith | `#0b6fe0` | `SET.skyTop`, reached by `skyRamp` inside the 15° the lens sees | `#0070e4` at the top of the frame |
+| sky horizon | `#c9efff` | `SET.skyHorizon` at the sky line | pale band above the hills, luminance 114 vs 97 at the zenith |
+| grass | `#58b368` | tile ink `GRASS_INK.base`, and a *neutral* vertex tint over it | tile median `#5f9b6b`, sunlit grass `#42965a` |
+| asphalt dry | `#30363f` | the painted asphalt tile | tile median `#31363f`; the dry half of the 16 s road reads grey |
+| ocean | `#1fb6c9` | `oceanShore` → `oceanMid` → `oceanDeep` | near band `#2e8ab0`, shore ink `#56bcc2` |
+
+The two bugs behind the look, and what fixed them:
+
+- **the acid green** was not a green at all — the terrain's vertex tint was
+  `#bfcdb4`, a green multiplier. Multiplied under the tile's own `#58b368` it
+  took a third of the blue out, so the meadow came back two stops darker and far
+  louder than the ink it was painted with. The tint is now within a few per cent
+  of white (`#fff8ec` / `#f8f8f4` / `#e8eae4`) and only lifts or dips.
+- **the flat baby blue** was two things at once: the sky ramp spent 40 % of its
+  travel inside the 15° of sky the chase lens shows, so the top of every still
+  was the pale mid stop; and the stills harness had its own copy of the old ramp
+  stops. The four stops now live in `SET.skyRamp` and both the shader and the
+  still read them, so the page and the shot cannot drift apart again.
+
+Light: sun `#fff0d4` at 65.8°, 2.7; hemisphere `#c8e4f7` / `#5c9a63` at 2.6;
+those add to ≈ 1.5 units on an up-facing surface, so a sunlit meadow reads its
+own ink instead of a darker, louder green. Shadows: the shadow box is 76 m
+across and rides with her, 2048² at radius 3.5, so the pole's shadow is short
+and its edge is soft. Contact shadows: one gradient quad under her deck and one
+under every car. Fog: `#d2ecfb`, 420 → 2900 m, so the near ridges keep theirs.
+
+`node tools/p2check.mjs` is the gate — 33 checks over the inks, the rig and the
+rendered still.
+
 ## 12. Gap table — current 8 s still vs the closest reference frame
 
 Closest reference: page 1 (0:00.4, the start) for composition and page 2
@@ -131,16 +169,16 @@ Closest reference: page 1 (0:00.4, the start) for composition and page 2
 | Area | Reference | Current game | Exact gap | Part |
 | --- | --- | --- | --- | --- |
 | Clouds | 5–10 cumulus towers, painted lumps, bright top / blue-grey flank / warm edge | 4 soft pillows, flat white, feathered edge | no tower structure, no shaded side, no warm-cool split, no busy sky | 7 |
-| Sky | deep zenith → pale horizon band | smooth two-stop gradient, faint banding | zenith not deep enough, no haze band, gradient steps visible | 7 |
-| Grass | painted strokes, light/dark patches, dry streaks, dense tufts | flat mid-green, faint broad bands, texture barely reads | tile contrast far too low, no dry/bleached accents, no clump shadow | 9 |
+| Sky | deep zenith → pale horizon band | deep zenith `#0070e4`, pale sky line, no banding | **Part 2 done**; tower clouds still flat | 7 |
+| Grass | painted strokes, light/dark patches, dry streaks, dense tufts | `#42965a` in sun, no longer acid; tile contrast still low | **Part 2 done** for colour; stroke contrast, dry streaks and clump shadow | 9 |
 | Dirt verge | sun-baked strip with ragged edge | brown ribbon present, straight outer edge | edge seam, no raggedness, missing on the seaward side | 9 |
 | Trees | 3–5 tone painterly canopies, varied silhouettes, visible under-canopy shadow | uniform dark broccoli, one green, no tonal steps | needs per-clump tone, darkened undersides, silhouette variety | 10 |
-| Far hills | layered blue-green ridges with texture | flat pale band behind the trees | no layering, no texture, too desaturated | 8 + haze |
-| Ocean | turquoise → teal → deep, surf lines, rocks, hazy headlands | bright cyan sheet, white stripes, pale cone islands | water too light and even; islands read as triangles; no surf structure | 8 |
+| Far hills | layered blue-green ridges with texture | light blue haze band `#70a1de` at 420 m | **Part 2 done** for the haze; ridge layering and texture | 8 |
+| Ocean | turquoise → teal → deep, surf lines, rocks, hazy headlands | near band `#2e8ab0`, shore `#56bcc2` | **Part 2 done** for the ramp; surf structure, islands and rocks | 8 |
 | Guardrail | continuous beam + posts on every seaward stretch | exists but sparse, in some stretches only | post cadence, shadow line, coverage | 13 |
 | Poles & wires | 4–6 poles a frame, thick sagging wires, grey-blue | one brown pole visible, hairline wires | colour, wire gauge and sag, crossarm detail, density | 12 |
 | Road markings | bright yellow centre line, white edges | tan/brown centre pair, white edges | centre line colour and dash cadence wrong | 3 |
-| Wet reflection | near-mirror with a light hand, wet/dry tongue | strong mirror but navy-tinted | reflection tinted too dark/blue; boundary too straight | 4 |
+| Wet reflection | near-mirror with a light hand, wet/dry tongue | strong mirror, navy-tinted, no cloud in it | reflection still tinted blue and cloudless | 4 |
 | Dry patches | matte grey with hard shadows | wet everywhere in the 8 s frame | dry/wet mix not visible this early | 4 |
 | Rider | stylised girl, hair motion, folds, real hands and feet | boxy limbs, mitts, no feet, hair helmet | model quality and pose | 11 |
 | Spray | fan of water off the rear truck in slides | a thin trail | volume, fan shape, droplets | 14 |

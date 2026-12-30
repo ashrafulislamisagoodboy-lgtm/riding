@@ -94,6 +94,19 @@ switch and a rendered frame — twice, once plain and once with `?debug=verge`.
 Run all three before trusting a still. No GPU, no browser, no wall clock — the same commit always produces
 the same bytes, which is what makes two screenshots comparable.
 
+### The look has a gate too
+
+`node tools/p2check.mjs` covers the parts of the picture that can be measured
+instead of argued about: the palette inks (sky, sea, grass tile, asphalt tile),
+the light rig (a warm sun at a high angle, a soft cool hemisphere, the two
+balanced so a sunlit surface receives about one unit of light), the shadow rig
+(a 76 m box that rides with her, 2048², a blurred edge), a contact shadow on the
+player and on every car, and the light-blue distance fog. Then it measures
+`screens/shot_8s.png` itself — the zenith at the top of the frame, the pale sky
+line, the grass, the sea, the haze band, the whiteness of the clouds and a
+near-black-pixel count across the road — because a green tick is not a
+screenshot. Re-render before running it: it reads the still, not the code.
+
 Screenshot mode hides the menu, the roads sheet, the results card and the boot
 curtain, seats her and Ren at the recorded distances, snaps the chase camera to
 its rig instead of easing into it, paints the HUD once with those numbers, and

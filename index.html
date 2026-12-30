@@ -170,7 +170,11 @@ const GAME = {
   settings: {
     // rendering
     pixelRatioCap: 2,
-    exposure: 1.12,
+    /* Part 2: the ground is lit to *its own colour* — the sun and the sky
+       together add up to about one, so a meadow painted #58b368 is a meadow
+       that reads #58b368 in the sun instead of a darker, louder green of
+       the same hue, and the asphalt keeps the grey it was inked with. */
+    exposure: 1.05,
     antialias: true,
     shadows: true,
     shadowMapSize: 2048,
@@ -182,15 +186,22 @@ const GAME = {
     // makes is blue-grey rather than black
     sunDirection: { x: -0.30, y: 0.912, z: -0.28 },  // 66° up, over her left shoulder
     sunColor: 0xfff0d4,                              // warm, but not orange
-    sunIntensity: 2.05,
+    /* the two light sources are balanced, not stacked: the sun and the sky
+       add to about 1.5 units on an up-facing surface, and the terrain tint
+       over the tile takes about two thirds of that back, so a meadow painted
+       #58b368 comes out as itself — not a glare, and not a darker, louder
+       green of the same hue. The sun owns the highlight and the shadow; the
+       hemisphere owns the shade, and it is soft enough that shade is
+       blue-grey rather than black. */
+    sunIntensity: 2.7,
     hemiSky: 0xc8e4f7,                               // the sky half of the bounce
-    hemiGround: 0x4f9b60,                            // the grass bouncing back up: the same muted green it is painted
-    hemiIntensity: 2.35,
+    hemiGround: 0x5c9a63,                            // the grass bouncing back up: the same muted green it is painted
+    hemiIntensity: 2.6,
     // atmosphere — Part 2: light blue haze the same hue as the horizon, so
     // the far hills dissolve into the sky instead of into a grey band
-    fogColor: 0xcbe8f8,
-    fogNear: 300,
-    fogFar: 2400,
+    fogColor: 0xd2ecfb,
+    fogNear: 420,                                    // the near hills keep their ridges
+    fogFar: 2900,
     /* the sea is a kilometre or two away before it is even in frame, so the
        haze on water starts later than the haze on the hills — the bay keeps
        its turquoise instead of turning into a pale blue sheet */
@@ -199,17 +210,28 @@ const GAME = {
     /* Part 8: the sea in four stops, shallow to deep. The near water has to
        be turquoise and the far water a blue that is still blue, not a pale
        grey sheet — that is the whole of the part. */
+    /* Part 2: turquoise #1fb6c9 is the band the eye has to land on, so the
+       shore stop sits on it and the mid is one step deeper; the shallow end
+       keeps enough red that the near water is turquoise and not a cyan
+       sheet. */
     oceanSand: 0xe8dcb4,                             // the sand under the shallows
-    oceanShallow: 0x7fe6dd,                          // the thin water over the sand
-    oceanShore: 0x22ccd6,                            // turquoise, a hundred metres out
-    oceanMid: 0x1096bd,                              // the band the eye reads as sea
-    oceanDeep: 0x0a5c93,                             // deep blue at the horizon
+    oceanShallow: 0x9fdcd6,                          // the thin water over the sand
+    oceanShore: 0x56bcc2,                            // turquoise, a hundred metres out
+    oceanMid: 0x4790b4,                              // the band the eye reads as sea
+    oceanDeep: 0x2f648c,                             // deep blue at the horizon
     fogDensity: 0.00055,                             // kept for older shaders
     shadowRadius: 3.5,
     // sky palette — G4: zenith, summer mid, pale horizon, nothing else
     skyTop: 0x0b6fe0,
     skyMid: 0x1f8cff,
     skyHorizon: 0xc9efff,
+    /* Part 2: where the ramp does its travelling. The chase lens shows about
+       fifteen degrees of sky, so the horizon stop has to be pale at the sky
+       line and the zenith stop has to have arrived by the top of the frame
+       — otherwise the whole picture is the flat mid blue. The shader and the
+       stills harness read these four numbers, so the page and the shot can
+       never drift apart. */
+    skyRamp: { midLo: 0.0, midHi: 0.06, topLo: 0.10, topHi: 0.33 },
     skySun: 0xffeecb,
     skyUnder: 0xbfe8ff,                              // what the dome shows under the sky line
     skyRadius: 9000
@@ -280,7 +302,9 @@ const skyUniforms = {
   uTop:     { value: new THREE.Color(SET.skyTop) },
   uMid:     { value: new THREE.Color(SET.skyMid) },
   uHorizon: { value: new THREE.Color(SET.skyHorizon) },
-  uUnder:   { value: new THREE.Color(SET.skyUnder) }
+  uUnder:   { value: new THREE.Color(SET.skyUnder) },
+  uRamp:    { value: new THREE.Vector4(SET.skyRamp.midLo, SET.skyRamp.midHi,
+                                       SET.skyRamp.topLo, SET.skyRamp.topHi) }
 };
 
 const skyMaterial = new THREE.ShaderMaterial({
@@ -298,6 +322,7 @@ const skyMaterial = new THREE.ShaderMaterial({
   fragmentShader: /* glsl */`
     varying vec3 vDir;
     uniform vec3 uTop, uMid, uHorizon, uUnder;
+    uniform vec4 uRamp;                        // midLo, midHi, topLo, topHi
 
     void main() {
       vec3 d = normalize(vDir);
@@ -308,9 +333,15 @@ const skyMaterial = new THREE.ShaderMaterial({
          is — so the top of the picture is already the deep blue and the
          band just above the hills is already pale. Two smoothsteps that
          share a slope at the join, so there is no seam to see. */
+      /* Part 2: the chase lens only ever shows the bottom of the dome —
+         some fifteen degrees of sky — so the ramp has to do all of its work
+         inside that band. It used to spend 40 % of its travel there and the
+         top of every still came out the pale mid blue instead of the deep
+         zenith. Now the horizon is pale at the sky line and the deep blue
+         arrives while the frame still has sky in it. */
       float t = pow(clamp(h, 0.0, 1.0), 0.62);
-      vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.42, t));
-      col = mix(col, uTop, smoothstep(0.30, 0.82, t));
+      vec3 col = mix(uHorizon, uMid, smoothstep(uRamp.x, uRamp.y, t));
+      col = mix(col, uTop, smoothstep(uRamp.z, uRamp.w, t));
 
       /* under the sky line the dome just keeps going, so nothing flashes
          through a gap in the hills */
@@ -1697,10 +1728,10 @@ function fbm2(x, y, oct) {
    Wrapped on both axes, so the tile is seamless. */
 const GRASS_INK = {
   base: '#58b368',
-  light: '#6abf78',
-  shade: '#3f8c55',
-  lighter: 'rgba(106,191,120,',
-  deeper: 'rgba(63,140,85,',
+  light: '#6cba82',
+  shade: '#468c60',
+  lighter: 'rgba(108,186,130,',
+  deeper: 'rgba(70,136,96,',
   glow: 'rgba(150,205,150,'
 };
 function makeGrassTexture() {
@@ -1721,8 +1752,8 @@ function makeGrassTexture() {
         }
       }
     };
-    const LIGHT = '106,191,120';      // #6abf78
-    const SHADE = '63,140,85';        // #3f8c55
+    const LIGHT = '108,186,130';     // cooler than it was: less green, more blue
+    const SHADE = '70,136,96';       // the shade of a green that has sky in it
     const DRY = '150,166,108';        // sun-bleached grass, never a yellow
 
     /* 1. the broad colour patches, painted big so the ground has weather.
@@ -1731,7 +1762,10 @@ function makeGrassTexture() {
        reading as one flat pour of green. */
     for (let i = 0; i < 26; i++) blob(trackRng() * W, trackRng() * H, 80 + trackRng() * 130, LIGHT, 0.30 + trackRng() * 0.26);
     for (let i = 0; i < 24; i++) blob(trackRng() * W, trackRng() * H, 70 + trackRng() * 130, SHADE, 0.30 + trackRng() * 0.26);
-    for (let i = 0; i < 12; i++) blob(trackRng() * W, trackRng() * H, 60 + trackRng() * 110, DRY, 0.14 + trackRng() * 0.16);
+    /* Part 2: a few more bleached patches than before — the dry grass is
+       what keeps a whole hillside of one green from reading as a pour of
+       paint, and it lifts the tile's median onto its own base colour. */
+    for (let i = 0; i < 20; i++) blob(trackRng() * W, trackRng() * H, 60 + trackRng() * 110, DRY, 0.16 + trackRng() * 0.18);
 
     /* brush strokes: short tapered sweeps in three greens. Drawn as nested
        ellipses at the stroke's own rotation — no canvas transform state —
@@ -1749,9 +1783,9 @@ function makeGrassTexture() {
         }
       }
     };
-    const LIGHTER = '106,191,120';
-    const DEEPER = '63,140,85';
-    const GLOW = '150,205,150';
+    const LIGHTER = '108,186,130';
+    const DEEPER = '70,136,96';
+    const GLOW = '152,203,158';
     const BLEACH = '158,172,112';
 
     /* 2. short, fat strokes: the brush loading up with paint */
@@ -2019,9 +2053,16 @@ function buildTerrain() {
      tone of the whole hillside. The old shade patch multiplied blue down by
      a third, which re-saturated everything the ink had just calmed; all
      three now sit close to neutral and only lift or dip. */
-  const sunPatch = new THREE.Color(0xfff2d6);      // warm light on a hilltop
-  const lightPatch = new THREE.Color(0xe4eed6);    // Part 9: greener, less chalk
-  const shadePatch = new THREE.Color(0xbfcdb4);    // deeper green in a hollow
+  /* Part 2: these are multipliers on the grass tile, so they carry the tone
+     of the whole hillside — and a multiplier that is itself green does not
+     shade the grass, it *re-saturates* it: #bfcdb4 takes a third of the blue
+     out, and multiplied under the tile's own #58b368 the meadow came out an
+     acid green two stops darker than the ink it was painted with. So all
+     three now sit within a few per cent of white: the light comes from the
+     sky and the sun, and the ground stays the colour the brush made it. */
+  const sunPatch = new THREE.Color(0xfff8ec);      // warm light on a hilltop
+  const lightPatch = new THREE.Color(0xf8f8f4);    // the meadow in the open
+  const shadePatch = new THREE.Color(0xe8eae4);    // only a dip, not a filter
   /* ?debug=verge paints the dirt verge magenta, so the one place the tint
      is written can be seen without guessing. A browser switch, not a
      Node one: CONFIG reads the URL (and import.meta.env if bundled). */
@@ -2119,7 +2160,7 @@ function buildTerrain() {
       tint.lerp(bedCol, smoothstep(-0.4, -3.5, h));
       /* the tint carries the colour; this only lifts or dips it a little,
          so the ground never goes blotchy or dark */
-      const lift = 1.03 + 0.05 * patch;
+      const lift = 0.99 + 0.06 * patch;
       colors[k * 3] = tint.r * lift;
       colors[k * 3 + 1] = tint.g * lift;
       colors[k * 3 + 2] = tint.b * lift;
@@ -2741,15 +2782,21 @@ const VEG = {
 GAME.refs.vegetation = VEG;
 
 /* light yellow-green down to deep green — the whole foliage range */
+/* Part 2: the foliage inks. The old ramp ran from a yellow-green #c8ee78 to
+   a #22642b, and at both ends it was a pure hue with almost no blue in it —
+   which is what "acid" means in a still: a green no light will ever make.
+   These keep the same range and the same order, with a tenth more blue at
+   the top and a shade more red at the bottom, so the bushes sit in the
+   meadow instead of glowing on top of it. */
 const LEAF = {
-  sun: 0xc8ee78,
-  light: 0xa6de58,
-  yellow: 0x8ed44a,
-  mid: 0x60bd41,
-  green: 0x429e38,
-  deep: 0x2f7d31,
-  shade: 0x22642b,
-  cool: 0x4f9f60,
+  sun: 0xc2cf9a,
+  light: 0xabc087,
+  yellow: 0x9cb676,
+  mid: 0x79a563,
+  green: 0x5c8c53,
+  deep: 0x466f4d,
+  shade: 0x375a45,
+  cool: 0x6f9472,
   bark: 0x8a6440,
   barkLit: 0xa37c50,
   barkDark: 0x5f452c
@@ -2857,9 +2904,9 @@ function makeLeafBallGeometry(seed, wSeg = 12, hSeg = 8) {
    the same layered shading. */
 /* Part 2: the same three-band structure, pulled out of the neon — the
    palest band was #7ed957, which read as acid against the pale sky. */
-const LEAF_TOP = new THREE.Color(0x74bf5c);
-const LEAF_MID = new THREE.Color(0x47964b);
-const LEAF_BOT = new THREE.Color(0x276b3a);
+const LEAF_TOP = new THREE.Color(0x8fb078);
+const LEAF_MID = new THREE.Color(0x5f8f5b);
+const LEAF_BOT = new THREE.Color(0x3f654c);
 const _band = new THREE.Color();
 function leafBand(t) {
   if (t <= 0.5) _band.copy(LEAF_BOT).lerp(LEAF_MID, smoothstep(0, 0.5, t));

@@ -363,7 +363,15 @@ function neutral(c,e=1){ let v=c.map(x=>x*e); const S=0.76,D=0.15; const x=Math.
    Only the sun is occluded; the hemisphere fill stays, which is what keeps
    the shade blue-grey instead of black.
    ===================================================================== */
-const SHADOW = { res: 768, half: 15, near: 1, far: 300, bias: 0.0016, radius: 1.5, soft: 0.06 };
+/* Part 2: the box now matches the page's — the same 38 m half-width the
+   shadow camera rides with, sampled a little coarser — so a tree inside the
+   frame throws the shadow the browser throws, and "short and soft" can be
+   seen instead of assumed. */
+const SHADOW = {
+  res: Math.min(1024, SET.shadowMapSize || 1024),
+  half: 38, near: 30, far: 220,
+  bias: 0.0016, radius: 1.5, soft: 0.06
+};
 const lightDir3 = new THREE.Vector3(SET.sunDirection.x, SET.sunDirection.y, SET.sunDirection.z).normalize();
 const shadowDepth = new Float32Array(SHADOW.res * SHADOW.res).fill(Infinity);
 let lightVP = null, shadowOn = false;
@@ -406,19 +414,42 @@ function buildShadowMap(centre) {
   }
   if (G.refs.assetProps) for (const p of G.refs.assetProps) push(p);
   if (G.refs.props && G.refs.props.meshes) for (const m of G.refs.props.meshes) if (m.isMesh && !m.isInstancedMesh && m.castShadow) push(m);
+  /* Part 2: the trees and bushes are instanced, and they are what the player
+     actually sees a shadow of — every instance that asks to cast gets its own
+     transform here, so a still shows the same short shadows the page does. */
+  const instanced = [];
+  const pushInst = (m) => { if (m && m.isInstancedMesh && m.visible && m.castShadow) instanced.push(m); };
+  if (G.refs.vegetation && G.refs.vegetation.meshes) for (const m of G.refs.vegetation.meshes) pushInst(m);
+  if (G.refs.props && G.refs.props.meshes) for (const m of G.refs.props.meshes) pushInst(m);
+  if (G.refs.guardrail && G.refs.guardrail.meshes) for (const m of G.refs.guardrail.meshes) pushInst(m);
 
   const A = new THREE.Vector3(), B = new THREE.Vector3(), Cc = new THREE.Vector3();
-  for (const mesh of casters) {
+  const _im = new THREE.Matrix4(), _wm = new THREE.Matrix4();
+  const meshList = [];
+  for (const mesh of casters) meshList.push({ mesh, matrix: mesh.matrixWorld, inst: 1 });
+  for (const im of instanced) {
+    const count = im.count || 0;
+    meshList.push({ mesh: im, matrix: im.matrixWorld, inst: Math.min(count, 4096) });
+  }
+  for (const entry of meshList) {
+    const mesh = entry.mesh;
     mesh.updateMatrixWorld();
     const geo = mesh.geometry;
     const pos = geo.attributes.position.array;
     const idx = geo.index ? geo.index.array : null;
     const nTri = idx ? idx.length / 3 : pos.length / 9;
-    for (let t = 0; t < nTri; t++) {
+    for (let inst = 0; inst < entry.inst; inst++) {
+      if (entry.inst > 1) {
+        mesh.getMatrixAt(inst, _im);
+        _wm.multiplyMatrices(mesh.matrixWorld, _im);
+      } else {
+        _wm.copy(mesh.matrixWorld);
+      }
+      for (let t = 0; t < nTri; t++) {
       const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
-      A.fromArray(pos, i0 * 3).applyMatrix4(mesh.matrixWorld);
-      B.fromArray(pos, i1 * 3).applyMatrix4(mesh.matrixWorld);
-      Cc.fromArray(pos, i2 * 3).applyMatrix4(mesh.matrixWorld);
+      A.fromArray(pos, i0 * 3).applyMatrix4(_wm);
+      B.fromArray(pos, i1 * 3).applyMatrix4(_wm);
+      Cc.fromArray(pos, i2 * 3).applyMatrix4(_wm);
       if (!toLight(A, _lA) || !toLight(B, _lB) || !toLight(Cc, _lC)) continue;
       const minX = Math.max(0, Math.floor(Math.min(_lA.x, _lB.x, _lC.x)));
       const maxX = Math.min(SHADOW.res - 1, Math.ceil(Math.max(_lA.x, _lB.x, _lC.x)));
@@ -439,6 +470,7 @@ function buildShadowMap(centre) {
           const k = y * SHADOW.res + x;
           if (d < shadowDepth[k]) shadowDepth[k] = d;
         }
+      }
       }
     }
   }
@@ -562,8 +594,11 @@ for (let j=0;j<H;j++) for (let i=0;i<W;i++){
        deep by the top of the frame, no sun, no glare */
     const h = dir.y;
     const t7 = Math.pow(Math.min(1, Math.max(0, h)), 0.62);
-    col = mix(hor, mid, ss(0, 0.42, t7));
-    col = mix(col, top, ss(0.30, 0.82, t7));
+    /* the ramp's four stops live in SET, so the page's shader and this
+       still can never drift apart (Part 2) */
+    const RP = SET.skyRamp;
+    col = mix(hor, mid, ss(RP.midLo, RP.midHi, t7));
+    col = mix(col, top, ss(RP.topLo, RP.topHi, t7));
     col = mix(col, under, ss(0, -0.40, h));
     px[k]=col[0]; px[k+1]=col[1]; px[k+2]=col[2];
     zbuf[j*W+i] = Infinity;
@@ -1019,8 +1054,8 @@ function drawWater(plate) {
         } else {
           /* --- the far material: the sky it would give back ------------- */
           const R = [-vxn, Math.max(0, vy), -vzn];
-          let sky = wMix(hor, mid, wSS(0, 0.34, R[1]));
-          sky = wMix(sky, top, wSS(0.28, 0.92, R[1]));
+          let sky = wMix(hor, mid, wSS(SET.skyRamp.midLo, SET.skyRamp.midHi, R[1]));
+          sky = wMix(sky, top, wSS(SET.skyRamp.topLo, SET.skyRamp.topHi, R[1]));
           const cl = wNoise(R[0] * 3.1 + WU.uTime.value * 0.004, R[2] * 3.1) *
                      wNoise(R[0] * 1.7 - 2.3, R[2] * 1.7 + 1.1);
           sky = wMix(sky, wC3(WU.uCloud.value), wSS(0.16, 0.52, cl) * 0.60);
