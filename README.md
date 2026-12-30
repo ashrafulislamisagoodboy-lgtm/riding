@@ -9,8 +9,16 @@ Open `index.html` from any static server. There is no build step; three.js comes
 from a CDN through an import map, and everything else is in the file.
 
 ```
-python3 -m http.server 8000     # then http://localhost:8000
+node tools/serve.mjs            # then http://localhost:8080
+python3 -m http.server 8000     # or any static server you like
 ```
+
+`tools/serve.mjs` is the one the preview pane runs: it sends
+`Cache-Control: no-store` on everything, because a browser is otherwise free to
+reuse `index.html` from its own cache and keep showing a bug that is already
+fixed. It also stamps the HTML with `X-Build` (size + mtime) and the page logs
+that same identity to the console, so the copy you are looking at can always be
+told apart from the one on disk.
 
 ## Controls
 

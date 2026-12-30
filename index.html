@@ -10752,6 +10752,10 @@ GAME.touch = TOUCH;
 GAME.quality = QUALITY;
 GAME.palette = P;
 
+/* the copy of the page that is actually running, so a cached tab is obvious
+   in the console instead of looking like a bug that will not go away */
+console.log('[page] this copy of index.html was last modified ' + document.lastModified);
+
 console.log(
   '[polish] ' + (TOUCH.isTouch ? 'touch pads on' : 'no touch screen: keyboard only') +
   ' · pixel ratio capped at ' + QUALITY.cap + ' (drawing at ' + QUALITY.applied + '×) · ' +
