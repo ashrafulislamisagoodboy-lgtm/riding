@@ -362,6 +362,58 @@ scene.add(sun.target);
 GAME.refs.sun = sun;
 
 /* ---------------------------------------------------------------------
+   3a-bis. CONFIG — how a browser takes a switch, without Node
+   ------------------------------------------------------------------
+   The game needs the occasional switch that a player never presses: "paint the
+   verge tint magenta", "freeze the frame", "skip the assets". One of those was
+   once reached for through process.env. That does not exist in a browser, and
+   because the page builds its whole scene graph the moment the module is
+   evaluated, a single such reference is not a warning — it throws inside
+   buildTerrain and the game never appears at all.
+
+   So switches live here. Three sources, in order:
+
+     1. the URL — ?debug=verge, or ?verge=1                (always available)
+     2. import.meta.env, if the page is ever bundled with Vite
+        (import.meta.env.VITE_VERGE etc.). A plain <script type="module"> has
+        no import.meta.env, so the read is guarded rather than assumed:
+        reading a missing property is fine, reading env on a module that has
+        none is not.
+     3. the defaults passed at the call site.
+
+   Nothing here is Node-only and nothing throws when it is missing. The object
+   is published as GAME.config so a probe can ask it the same way.
+   ------------------------------------------------------------------ */
+const CONFIG = (() => {
+  let env = {};
+  try { if (import.meta && import.meta.env) env = import.meta.env; } catch (err) { env = {}; }
+  let query;
+  try { query = new URLSearchParams((window.location && window.location.search) || ''); }
+  catch (err) { query = new URLSearchParams(''); }
+  const names = String(query.get('debug') || env.VITE_DEBUG || '').split(',')
+    .map((v) => v.trim()).filter(Boolean);
+  /* ?debug=all switches everything on; ?debug=verge,tint just those two */
+  const flag = (name, fallback) => {
+    if (names.includes('all') || names.includes(name)) return true;
+    const raw = query.get(name);
+    if (raw === null || raw === undefined) {
+      const key = 'VITE_' + String(name).toUpperCase();
+      if (env[key] !== undefined) return env[key] !== '0' && env[key] !== 'false';
+      return fallback === undefined ? false : !!fallback;
+    }
+    return raw !== '0' && raw !== 'false';
+  };
+  const get = (name, fallback) => {
+    const raw = query.get(name);
+    if (raw !== null && raw !== undefined) return raw;
+    const key = 'VITE_' + String(name).toUpperCase();
+    return env[key] !== undefined ? env[key] : fallback;
+  };
+  return { flag, get, debug: flag, flags: names, env };
+})();
+GAME.config = CONFIG;
+
+/* ---------------------------------------------------------------------
    3b. ANIME SKY — one gradient dome and puff-built cumulus (G4)
    ------------------------------------------------------------------ */
 const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -1970,6 +2022,10 @@ function buildTerrain() {
   const sunPatch = new THREE.Color(0xfff2d6);      // warm light on a hilltop
   const lightPatch = new THREE.Color(0xe4eed6);    // Part 9: greener, less chalk
   const shadePatch = new THREE.Color(0xbfcdb4);    // deeper green in a hollow
+  /* ?debug=verge paints the dirt verge magenta, so the one place the tint
+     is written can be seen without guessing. A browser switch, not a
+     Node one: CONFIG reads the URL (and import.meta.env if bundled). */
+  const VERGE_DEBUG = CONFIG.flag('verge') ? new THREE.Color(0xff00ff) : null;
   const earthCol = new THREE.Color(0x9c855f);      // the graded verge beside the road
   const stoneDry = new THREE.Color(0xd2d2b4);     // the low cliff at the top of the shore
   const stoneWet = new THREE.Color(0x5b6a62);     // and where the wash reaches it
@@ -2043,7 +2099,7 @@ function buildTerrain() {
       const vergeW = 5.0 + 4.4 * (0.5 + 0.5 * fbm2(x * 0.075, z * 0.075, 2));
       const verge = 1 - smoothstep(vergeW, vergeW + 8.0, near.distance);
       if (verge > 0.002) {
-        tint.lerp(earthCol, verge * (0.62 + 0.26 * (fine - 0.5) * 2));
+        tint.lerp(VERGE_DEBUG || earthCol, verge * (0.62 + 0.26 * (fine - 0.5) * 2));
         tint.multiplyScalar(1 - verge * 0.10);       // trodden flat, and darker for it
       }
       // hilltops catch the sun, the hollows between them sit in their own shade

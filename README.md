@@ -59,6 +59,26 @@ jsdom over a software canvas (so the painted textures are really painted),
 calls `GAME.applyShot()` for each frame, and rasterises the scene with its own
 renderer.
 
+### Switches live in the URL, not in the environment
+
+A browser has no `process.env`, and the page builds its entire scene graph the
+moment the module is evaluated, so a single Node-ism there does not warn — it
+throws inside `buildTerrain` and the game never appears. Every switch that is
+not a player decision therefore goes through `GAME.config`:
+
+| | |
+| --- | --- |
+| `?debug=verge` | paint the dirt verge magenta, so the tint can be seen |
+| `?verge=1` | the same switch, spelled the short way |
+| `?debug=all` | every debug switch at once |
+| `?debug=0` | force one off again |
+
+`CONFIG.flag(name)` reads the URL first, then `import.meta.env.VITE_<NAME>` if
+the page is ever bundled (a plain `<script type="module">` has no
+`import.meta.env`, so that read is guarded rather than assumed), then the
+default at the call site. Nothing in the game touches `process`, `require`,
+`Buffer`, `__dirname` or `global`; the only files that may are the Node tools.
+
 Node is more forgiving than a browser — it has `process`, `require`, `Buffer` —
 and that asymmetry once shipped a `process.env` debug probe inside
 `buildTerrain`: every still rendered perfectly while the page threw
@@ -66,7 +86,12 @@ and that asymmetry once shipped a `process.env` debug probe inside
 to emit a module that reaches for a Node-only global, and `node
 tools/browserboot.mjs` boots the game in jsdom with `process` removed, builds
 the terrain, the verge, the road and the 8 s frame, and expects all of it to
-work. Run both before trusting a still. No GPU, no browser, no wall clock — the same commit always produces
+work. `node tools/browserverify.mjs` goes one step further and checks the page
+the web server is actually sending: it fetches `/`, asserts `Cache-Control:
+no-store` and `X-Build`, runs the script out of those exact bytes with no Node
+globals, captures `window.onerror`, and verifies the scene graph, the config
+switch and a rendered frame — twice, once plain and once with `?debug=verge`.
+Run all three before trusting a still. No GPU, no browser, no wall clock — the same commit always produces
 the same bytes, which is what makes two screenshots comparable.
 
 Screenshot mode hides the menu, the roads sheet, the results card and the boot
