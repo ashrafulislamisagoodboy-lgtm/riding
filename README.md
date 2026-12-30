@@ -49,7 +49,16 @@ W=1920 H=1080 npm run shots 8s
 `tools/shots.mjs` extracts the module script out of `index.html`, boots it in
 jsdom over a software canvas (so the painted textures are really painted),
 calls `GAME.applyShot()` for each frame, and rasterises the scene with its own
-renderer. No GPU, no browser, no wall clock — the same commit always produces
+renderer.
+
+Node is more forgiving than a browser — it has `process`, `require`, `Buffer` —
+and that asymmetry once shipped a `process.env` debug probe inside
+`buildTerrain`: every still rendered perfectly while the page threw
+`ReferenceError` on load. Two gates now stop that: `tools/extract.mjs` refuses
+to emit a module that reaches for a Node-only global, and `node
+tools/browserboot.mjs` boots the game in jsdom with `process` removed, builds
+the terrain, the verge, the road and the 8 s frame, and expects all of it to
+work. Run both before trusting a still. No GPU, no browser, no wall clock — the same commit always produces
 the same bytes, which is what makes two screenshots comparable.
 
 Screenshot mode hides the menu, the roads sheet, the results card and the boot

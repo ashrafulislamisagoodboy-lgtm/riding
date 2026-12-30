@@ -2043,7 +2043,7 @@ function buildTerrain() {
       const vergeW = 5.0 + 4.4 * (0.5 + 0.5 * fbm2(x * 0.075, z * 0.075, 2));
       const verge = 1 - smoothstep(vergeW, vergeW + 8.0, near.distance);
       if (verge > 0.002) {
-        tint.lerp(process.env && process.env.VERGEDBG ? new THREE.Color(0xff0000) : earthCol, verge * (0.62 + 0.26 * (fine - 0.5) * 2));
+        tint.lerp(earthCol, verge * (0.62 + 0.26 * (fine - 0.5) * 2));
         tint.multiplyScalar(1 - verge * 0.10);       // trodden flat, and darker for it
       }
       // hilltops catch the sun, the hollows between them sit in their own shade
