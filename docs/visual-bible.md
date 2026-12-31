@@ -211,6 +211,47 @@ The `head` override exists because a portrait of a rider who is looking at the
 road is a portrait of her hair; it is a shot-only override and never touches
 play.
 
+### The second pass, after the first one was rejected
+
+The first rebuild passed all 48 checks and still read wrong, because the gate
+measures pixels and a pixel box cannot see a silhouette. What actually changed:
+
+- **the stills were flat-shaded.** `tools/still.mjs` lit every triangle from its
+  face normal, which turns a bob into a helmet and a hoodie into a blob — the
+  real game (three.js) has always interpolated the vertex normals, so the
+  screenshots were the odd ones out. Player meshes are now tagged
+  `userData.smooth` and the rasteriser interpolates the light across each
+  triangle for them (scenery keeps the flat path, it is cheaper).
+- **the bob was three quarters as wide as her shoulders**, which is the whole
+  chibi read. The strand radius went `0.116 → 0.104` and the shoulder rings
+  `0.194 → 0.218`; the ratio is what a head is supposed to be against a body.
+- **the shoulders were a dome.** A squashed sphere across them is a lineman's
+  pads; the yoke is now a flat lofted band, and the body has a waist pinched to
+  `rx 0.176` between hip and chest so the hoodie is a garment.
+- **the bob's edge was a smooth rim.** Two sine layers on the tip line give the
+  cut its points; six flyaways break the crown's outline; the face opening came
+  in from `1.22` to `1.02` rad and the ear window from `1.06–1.98` to
+  `1.34–1.86`, which is the difference between a bob and a bowl with the sides
+  cut out.
+- **an ink disc under the hem.** The thigh's top cap — and its outline's cap,
+  which shares the geometry with a BackSide material — surfaced behind her hip
+  as a flat black patch when the leg pitched forward. The top ring now starts
+  at `y 0.062`, well inside the shorts, and the patch is gone
+  (`tools/_pick.mjs <shot> <x> <y>` names the mesh and material under a pixel).
+- **the shorts left a hole.** Seen up under the hem there was nothing but the
+  hem's own hull; the seat now reaches `rz 0.131` so it fills the skirt.
+- **hands were mittens**: scaled `1.32`, and the sleeves now carry a seam band
+  at the shoulder, which is the line that separates an arm from a body.
+- **the close frame photographed the back of her head.** `close` had no `head`
+  override, so the portrait was the standing pose looking at the road. It now
+  turns `0.42` rad at the lens — a number measured, not guessed, with
+  `tools/_headaim.mjs`, which solves the yaw from the head and camera positions
+  for every frame. Only the face and eye boxes in `p4check` moved with it.
+
+Proportions measured at this state: `1.61 m` of figure, `4.3` head-and-hair
+lengths tall (the hair hangs to the shoulders, which is why the box is longer
+than the skull's sixth), shoulders `0.44 m` across.
+
 `node tools/p4check.mjs` is the gate — 48 checks over the rig, the joints, the
 inks, the ear, the shorts, the socks, the hand and all four rendered stills.
 

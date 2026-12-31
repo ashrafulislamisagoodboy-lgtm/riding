@@ -694,6 +694,14 @@ function sampleBilinear(td, TW, TH, u, v) {
 
 function drawMesh(mesh, albedo, useVertexColor, bias=0, toon=false, tex=null){
   mesh.updateMatrixWorld(); const M = mesh.matrixWorld;
+  /* A character is not a tree: it is meant to be smooth-shaded, and the face
+     normal this rasteriser uses everywhere else turns a bob into a helmet and
+     a hoodie into a blob. Meshes flagged userData.smooth get the light
+     interpolated across the triangle from their vertex normals instead. */
+  const smoothWanted = !!(mesh.userData && mesh.userData.smooth && mesh.geometry.attributes.normal);
+  const nMat = smoothWanted ? new THREE.Matrix3().getNormalMatrix(M) : null;
+  const vN = new THREE.Vector3();
+  const toonStep = (x) => (x < -0.5 ? 0.30 : x < 0 ? 0.45 : x < 0.5 ? 0.80 : 1.0);
   const geo = mesh.geometry;
   geo.computeBoundingSphere();
   const pos = geo.attributes.position.array;
@@ -744,6 +752,17 @@ function drawMesh(mesh, albedo, useVertexColor, bias=0, toon=false, tex=null){
       uv1 = [uvAttr.getX(i1), uvAttr.getY(i1)];
       uv2 = [uvAttr.getX(i2), uvAttr.getY(i2)];
     }
+    /* vertex light for the smooth path: two numbers per corner, interpolated */
+    let sv0 = 0, sv1 = 0, sv2 = 0, sh0 = 0, sh1 = 0, sh2 = 0;
+    if (smoothWanted) {
+      const na = geo.attributes.normal.array;
+      vN.set(na[i0*3], na[i0*3+1], na[i0*3+2]).applyMatrix3(nMat).normalize();
+      sv0 = toonStep(vN.dot(sunDir)); sh0 = vN.y * 0.5 + 0.5;
+      vN.set(na[i1*3], na[i1*3+1], na[i1*3+2]).applyMatrix3(nMat).normalize();
+      sv1 = toonStep(vN.dot(sunDir)); sh1 = vN.y * 0.5 + 0.5;
+      vN.set(na[i2*3], na[i2*3+1], na[i2*3+2]).applyMatrix3(nMat).normalize();
+      sv2 = toonStep(vN.dot(sunDir)); sh2 = vN.y * 0.5 + 0.5;
+    }
     const area = (pB.x-pA.x)*(pC.y-pA.y)-(pC.x-pA.x)*(pB.y-pA.y);
     if (Math.abs(area) < 1e-9) continue;
     /* side: the outline is a hull drawn back-faces-only, so the faces that
@@ -771,16 +790,34 @@ function drawMesh(mesh, albedo, useVertexColor, bias=0, toon=false, tex=null){
         const fog = fogFactor(depth);
         const k3=kk*3;
         let r0 = col[0], g0 = col[1], b0 = col[2];
-        if (shadowOn && sunShare) {
+        let sp0 = sunPart[0], sp1 = sunPart[1], sp2 = sunPart[2];
+        let fp0 = fillPart[0], fp1 = fillPart[1], fp2 = fillPart[2];
+        let lt0 = litTotal[0], lt1 = litTotal[1], lt2 = litTotal[2];
+        let share = sunShare;
+        if (smoothWanted) {
+          const ndlS = sv0*w0 + sv1*w1 + sv2*w2;
+          const hemiS = sh0*w0 + sh1*w1 + sh2*w2;
+          sp0 = sunCol[0]*ndlS*SET.sunIntensity/Math.PI;
+          sp1 = sunCol[1]*ndlS*SET.sunIntensity/Math.PI;
+          sp2 = sunCol[2]*ndlS*SET.sunIntensity/Math.PI;
+          fp0 = (hemiGround[0]*(1-hemiS) + hemiSky[0]*hemiS)*SET.hemiIntensity/Math.PI;
+          fp1 = (hemiGround[1]*(1-hemiS) + hemiSky[1]*hemiS)*SET.hemiIntensity/Math.PI;
+          fp2 = (hemiGround[2]*(1-hemiS) + hemiSky[2]*hemiS)*SET.hemiIntensity/Math.PI;
+          r0 = base[0]*(sp0+fp0); g0 = base[1]*(sp1+fp1); b0 = base[2]*(sp2+fp2);
+          lt0 = (fp0+sp0)||1; lt1 = (fp1+sp1)||1; lt2 = (fp2+sp2)||1;
+          share = sp0+sp1+sp2 > 1e-5;
+          if (DEBUG_OWNER) { r0 = albedo[0]; g0 = albedo[1]; b0 = albedo[2]; }
+        }
+        if (shadowOn && share) {
           /* interpolate the world point of this pixel, then ask the sun's map */
           const wx = w0*A.x + w1*B.x + w2*Cc.x;
           const wy = w0*A.y + w1*B.y + w2*Cc.y;
           const wz = w0*A.z + w1*B.z + w2*Cc.z;
           const vis = shadowVisibility(wx, wy, wz);
           if (vis < 1) {
-            r0 *= (fillPart[0] + sunPart[0]*vis)/litTotal[0];
-            g0 *= (fillPart[1] + sunPart[1]*vis)/litTotal[1];
-            b0 *= (fillPart[2] + sunPart[2]*vis)/litTotal[2];
+            r0 *= (fp0 + sp0*vis)/lt0;
+            g0 *= (fp1 + sp1*vis)/lt1;
+            b0 *= (fp2 + sp2*vis)/lt2;
           }
         }
         if (texPix) {

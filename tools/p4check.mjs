@@ -325,14 +325,17 @@ ok(w === 1280 && h === 720, 'the close still is the same size as the chase still
 /* the close still is the head-and-shoulders check; the three views are checked
    at the bottom of the file, where each is opened in turn */
 
-/* the face, at the middle of the frame */
-const skinFrac = frac(556, 152, 600, 186, (c) => lum(c) > 195 && c[0] > c[1] && c[1] >= c[2]);
+/* the face, at the middle of the frame. These boxes follow the portrait, not
+   the model: the close frame now turns her head at the lens, so the face is
+   further right and a few pixels taller than it was when she looked away. */
+const skinFrac = frac(566, 140, 624, 190, (c) => lum(c) > 195 && c[0] > c[1] && c[1] >= c[2]);
 ok(skinFrac > 0.25, 'the close frame is lit on her face, not on the back of her head',
-  (skinFrac * 100).toFixed(0) + '% skin in the face box · ' + hex6(0).replace('#000000', '#' + med(556, 152, 600, 186).map((v) => v.toString(16).padStart(2, '0')).join('')));
+  (skinFrac * 100).toFixed(0) + '% skin in the face box · ' + hex6(0).replace('#000000', '#' + med(566, 140, 624, 190).map((v) => v.toString(16).padStart(2, '0')).join('')));
 
-/* the eyes: dark enough to read, with a highlight */
-const darkEye = frac(556, 154, 600, 176, (c) => lum(c) < 95);
-const whiteEye = frac(556, 154, 600, 176, (c) => lum(c) > 230);
+/* the eyes: dark enough to read, with a highlight. The band is the two almonds
+   only — higher up it catches the fringe, which is hair, not eye. */
+const darkEye = frac(572, 160, 620, 172, (c) => lum(c) < 95);
+const whiteEye = frac(572, 160, 620, 172, (c) => lum(c) > 230);
 ok(darkEye > 0.08 && darkEye < 0.42, 'the eyes read as eyes: two dark almonds and no more',
   (darkEye * 100).toFixed(0) + '% of the eye band');
 ok(whiteEye > 0.01, 'with a highlight in them', (whiteEye * 100).toFixed(1) + '% near-white');
