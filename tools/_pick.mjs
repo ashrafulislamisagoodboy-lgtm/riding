@@ -25,7 +25,7 @@ const chain=(o)=>{const a=[];let c=o;while(c&&a.length<7){a.push(c.name||c.type)
 for (const h of hits.slice(0,6)) {
   const m=h.object.material;
   const b=new THREE.Box3().setFromObject(h.object);
-  console.log(h.distance.toFixed(3), m && m.color ? '#'+m.color.getHexString() : '', m && m.side===THREE.BackSide?'BACKSIDE':'', chain(h.object),
+  console.log(h.distance.toFixed(3), m && m.color ? '#'+m.color.getHexString() : '', m && m.side===THREE.BackSide?'BACKSIDE':'', 'at', h.point.toArray().map(v=>v.toFixed(3)).join(','), 'local', h.object.worldToLocal(h.point.clone()).toArray().map(v=>v.toFixed(3)).join(','), chain(h.object),
     'bb', b.min.toArray().map(v=>v.toFixed(2)).join(','), '|', b.max.toArray().map(v=>v.toFixed(2)).join(','));
 }
 const all=[]; G.refs.playerGroup.traverse(o=>{ if(o.isMesh&&o.material&&o.material.side===THREE.BackSide) all.push(o); });

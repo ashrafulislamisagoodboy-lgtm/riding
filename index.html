@@ -5235,9 +5235,12 @@ function buildRider() {
 
     /* thigh: wider at the hip, a knee at the bottom, a soft quad in front */
     const thigh = loft([
-      /* the top ring sits above the hip pivot, well inside the shorts: its cap
-         and its outline cap must never be visible from behind */
-      { y: 0.062, rx: 0.084, rz: 0.086, cz: 0.004 },
+      /* the top of the thigh is a dome, not a disc: a flat cap shaded away from
+         the sun reads as a hole where the leg comes out of the shorts */
+      { y: 0.064, rx: 0.038, rz: 0.040 },
+      { y: 0.060, rx: 0.064, rz: 0.066 },
+      { y: 0.050, rx: 0.080, rz: 0.082 },
+      { y: 0.034, rx: 0.088, rz: 0.090, cz: 0.002 },
       { y: 0.010, rx: 0.092, rz: 0.094, cz: 0.004 },
       { y: -0.060, rx: 0.093, rz: 0.094, cz: 0.006 },
       { y: -0.160, rx: 0.085, rz: 0.086, cz: 0.004 },
@@ -5247,7 +5250,7 @@ function buildRider() {
       { y: -0.432, rx: 0.060, rz: 0.062 }
     ], 14, MAT.skin, { caps: 'top' });
     thighPivot.add(thigh);
-    thighPivot.add(outline(thigh, 1.05));
+    thighPivot.add(outline(thigh, 1.032));
     const knee = sphereMesh(0.066, MAT.skin, 14, 12);
     knee.scale.set(0.98, 1.05, 1.0);
     knee.position.set(0, -THIGH, 0.002);
@@ -5270,7 +5273,7 @@ function buildRider() {
       { y: -0.395, rx: 0.040, rz: 0.042 }
     ], 12, MAT.skin, { caps: 'bottom' });
     shin.add(calf);
-    shin.add(outline(calf, 1.05));
+    shin.add(outline(calf, 1.035));
 
     /* white crew sock, rolled at the top, over the ankle */
     const sock = loft([
@@ -5365,8 +5368,9 @@ function buildRider() {
     { y: 0.086, rx: 0.162, rz: 0.116 },
     { y: 0.040, rx: 0.176, rz: 0.128 },
     { y: -0.010, rx: 0.186, rz: 0.131 },
-    { y: -0.075, rx: 0.182, rz: 0.118 },
-    { y: -0.150, rx: 0.178, rz: 0.110 }
+    { y: -0.075, rx: 0.184, rz: 0.124 },
+    { y: -0.150, rx: 0.180, rz: 0.118 },
+    { y: -0.196, rx: 0.172, rz: 0.108 }
   ], 16, MAT.shorts);
   torso.add(shorts);
   for (const sx of [-1, 1]) {
