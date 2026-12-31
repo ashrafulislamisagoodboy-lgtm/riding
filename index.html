@@ -4865,21 +4865,23 @@ GAME.playerVisual = PLAYER;
 
 /* --- palette ------------------------------------------------------- */
 const P = {
-  /* Part 4: the reference girl's kit, read off pages 1 and 6 — a denim
-     hoodie rather than a royal-blue one, a mid-brown bob with a warm
-     highlight, and pale skin that keeps a shade under the jaw and the ears */
-  skin: 0xf6dcc6,
-  skinShade: 0xe4b9a2,
-  hair: 0x6b4a30,
-  hairDark: 0x4d3322,
-  hairLight: 0xa87c50,
-  hoodie: 0x2f55b0,
-  hoodieDark: 0x1e3a86,
-  hoodieLight: 0x5b82d6,
-  shorts: 0x1b1e24,
-  sock: 0xf4f7f8,
-  shoe: 0x14161a,
-  shoeSole: 0xd9dde1,
+  /* Part 4: the reference girl's kit, sampled pixel by pixel off pages 1 and
+     6 — the hoodie is a steel denim blue (#355c95, shadow #1e2c59), not a
+     royal one; the bob is dark chocolate (#43332e), not mid-brown; the shorts
+     are near-black with a blue cast (#0c131d); and the skin is warm pale
+     (#f8d7bd) that keeps a shade under the jaw and behind the ears */
+  skin: 0xf8d7bd,
+  skinShade: 0xdcae98,
+  hair: 0x43332e,
+  hairDark: 0x2b211f,
+  hairLight: 0x6a5244,
+  hoodie: 0x355c95,
+  hoodieDark: 0x1e2c59,
+  hoodieLight: 0x4b74ad,
+  shorts: 0x0c131d,
+  sock: 0xf7f5f0,
+  shoe: 0x0b0b12,
+  shoeSole: 0xe8ecef,
   deck: 0xf58324,
   deckEdge: 0xc9611a,
   grip: 0x161616,
@@ -4918,7 +4920,7 @@ function toon(hex, extra) {
 const MAT = {
   skin: toon(P.skin),
   skinShade: toon(P.skinShade),
-  skinDeep: toon(0xcf9b86),
+  skinDeep: toon(0xc79383),
   hair: toon(P.hair),
   hairDark: toon(P.hairDark),
   hairLight: toon(P.hairLight),
@@ -5244,21 +5246,21 @@ function buildRider() {
     const thigh = loft([
       /* the top of the thigh is a dome, not a disc: a flat cap shaded away from
          the sun reads as a hole where the leg comes out of the shorts */
-      { y: 0.064, rx: 0.038, rz: 0.040 },
-      { y: 0.060, rx: 0.064, rz: 0.066 },
-      { y: 0.050, rx: 0.080, rz: 0.082 },
-      { y: 0.034, rx: 0.088, rz: 0.090, cz: 0.002 },
-      { y: 0.010, rx: 0.092, rz: 0.094, cz: 0.004 },
-      { y: -0.060, rx: 0.093, rz: 0.094, cz: 0.006 },
-      { y: -0.160, rx: 0.085, rz: 0.086, cz: 0.004 },
-      { y: -0.270, rx: 0.074, rz: 0.076, cz: 0.001 },
-      { y: -0.360, rx: 0.066, rz: 0.068 },
-      { y: -0.410, rx: 0.059, rz: 0.062 },
-      { y: -0.432, rx: 0.060, rz: 0.062 }
+      { y: 0.064, rx: 0.034, rz: 0.036 },
+      { y: 0.060, rx: 0.058, rz: 0.060 },
+      { y: 0.050, rx: 0.073, rz: 0.075 },
+      { y: 0.034, rx: 0.073, rz: 0.075, cz: 0.002 },
+      { y: 0.010, rx: 0.077, rz: 0.079, cz: 0.004 },
+      { y: -0.060, rx: 0.078, rz: 0.079, cz: 0.006 },
+      { y: -0.160, rx: 0.077, rz: 0.078, cz: 0.004 },
+      { y: -0.270, rx: 0.066, rz: 0.068, cz: 0.001 },
+      { y: -0.360, rx: 0.059, rz: 0.061 },
+      { y: -0.410, rx: 0.053, rz: 0.056 },
+      { y: -0.432, rx: 0.054, rz: 0.056 }
     ], 14, MAT.skin, { caps: 'top' });
     thighPivot.add(thigh);
     thighPivot.add(outline(thigh, 1.032));
-    const knee = sphereMesh(0.066, MAT.skin, 14, 12);
+    const knee = sphereMesh(0.059, MAT.skin, 14, 12);
     knee.scale.set(0.98, 1.05, 1.0);
     knee.position.set(0, -THIGH, 0.002);
     thighPivot.add(knee);
@@ -5271,23 +5273,23 @@ function buildRider() {
 
     /* calf: a belly at the back, a narrow ankle */
     const calf = loft([
-      { y: 0.030, rx: 0.068, rz: 0.070 },
-      { y: 0.008, rx: 0.068, rz: 0.070 },
-      { y: -0.050, rx: 0.070, rz: 0.078, cz: -0.014 },
-      { y: -0.125, rx: 0.064, rz: 0.070, cz: -0.009 },
-      { y: -0.215, rx: 0.050, rz: 0.053 },
-      { y: -0.310, rx: 0.042, rz: 0.044 },
-      { y: -0.395, rx: 0.040, rz: 0.042 }
+      { y: 0.030, rx: 0.061, rz: 0.063 },
+      { y: 0.008, rx: 0.061, rz: 0.063 },
+      { y: -0.050, rx: 0.063, rz: 0.071, cz: -0.013 },
+      { y: -0.125, rx: 0.057, rz: 0.063, cz: -0.008 },
+      { y: -0.215, rx: 0.045, rz: 0.048 },
+      { y: -0.310, rx: 0.037, rz: 0.039 },
+      { y: -0.395, rx: 0.035, rz: 0.037 }
     ], 12, MAT.skin, { caps: 'bottom' });
     shin.add(calf);
     shin.add(outline(calf, 1.035));
 
     /* white crew sock, rolled at the top, over the ankle */
     const sock = loft([
-      { y: -0.290, rx: 0.047, rz: 0.049 },
-      { y: -0.303, rx: 0.051, rz: 0.053 },
-      { y: -0.326, rx: 0.046, rz: 0.048 },
-      { y: -0.395, rx: 0.043, rz: 0.045 }
+      { y: -0.290, rx: 0.041, rz: 0.043 },
+      { y: -0.303, rx: 0.045, rz: 0.047 },
+      { y: -0.326, rx: 0.040, rz: 0.042 },
+      { y: -0.395, rx: 0.038, rz: 0.040 }
     ], 12, MAT.sock);
     shin.add(sock);
     const sockRoll = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.007, 6, 16), MAT.sock);
@@ -5309,9 +5311,9 @@ function buildRider() {
     shoeShape.lineTo(0.096, 0.020);
     shoeShape.quadraticCurveTo(0.126, 0.026, 0.120, 0.048);      // toe box
     shoeShape.quadraticCurveTo(0.096, 0.062, 0.050, 0.066);      // vamp
-    shoeShape.quadraticCurveTo(0.014, 0.070, -0.006, 0.086);     // tongue
-    shoeShape.quadraticCurveTo(-0.030, 0.100, -0.062, 0.098);    // collar
-    shoeShape.quadraticCurveTo(-0.098, 0.094, -0.104, 0.062);    // heel back
+    shoeShape.quadraticCurveTo(0.014, 0.066, -0.006, 0.078);     // tongue
+    shoeShape.quadraticCurveTo(-0.030, 0.086, -0.062, 0.084);    // collar
+    shoeShape.quadraticCurveTo(-0.096, 0.080, -0.102, 0.056);    // heel back
     shoeShape.quadraticCurveTo(-0.112, 0.036, -0.108, 0.020);
     const shoeGeo = new THREE.ExtrudeGeometry(shoeShape, {
       depth: 0.088, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.007,
@@ -5325,18 +5327,19 @@ function buildRider() {
 
     /* the sole: white, a hair wider than the upper */
     const soleShape = new THREE.Shape();
-    soleShape.moveTo(-0.112, 0.0);
-    soleShape.lineTo(0.098, 0.0);
-    soleShape.quadraticCurveTo(0.130, 0.006, 0.124, 0.020);
-    soleShape.lineTo(-0.110, 0.020);
-    soleShape.quadraticCurveTo(-0.116, 0.006, -0.112, 0.0);
+    soleShape.moveTo(-0.104, 0.0);
+    soleShape.lineTo(0.092, 0.0);
+    soleShape.quadraticCurveTo(0.118, 0.003, 0.113, 0.010);
+    soleShape.lineTo(-0.102, 0.010);
+    soleShape.quadraticCurveTo(-0.108, 0.003, -0.104, 0.0);
     const soleGeo = new THREE.ExtrudeGeometry(soleShape, {
-      depth: 0.096, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.004,
+      depth: 0.092, bevelEnabled: true, bevelSize: 0.004, bevelThickness: 0.003,
       bevelSegments: 1, curveSegments: 5, steps: 1
     });
     soleGeo.translate(0, 0, -0.048);
     soleGeo.rotateY(Math.PI / 2);
     const sole = pMesh(soleGeo, MAT.shoeSole, 0, 0.014, 0.012);
+    foot.scale.setScalar(0.88);            // a teen's shoe, not an adult's
     foot.add(sole);
 
     /* three laces and a heel tab, which is what reads as "a shoe" */
@@ -5372,43 +5375,38 @@ function buildRider() {
 
   /* black shorts: a shaped seat and two short legs */
   const shorts = loft([
-    { y: 0.086, rx: 0.160, rz: 0.124 },
-    { y: 0.040, rx: 0.174, rz: 0.140 },
-    { y: -0.010, rx: 0.184, rz: 0.146 },
-    { y: -0.075, rx: 0.182, rz: 0.142 },
-    { y: -0.150, rx: 0.178, rz: 0.132 },
-    { y: -0.196, rx: 0.170, rz: 0.116 }
+    { y: 0.086, rx: 0.154, rz: 0.122 },
+    { y: 0.040, rx: 0.178, rz: 0.142 },
+    { y: -0.010, rx: 0.182, rz: 0.146 },
+    { y: -0.050, rx: 0.176, rz: 0.138 },
+    { y: -0.085, rx: 0.168, rz: 0.128 }
   ], 16, MAT.shorts);
   torso.add(shorts);
-  for (const sx of [-1, 1]) {
+  /* The legs of the shorts ride on the legs. Her hips are 55° across the board
+     and her thighs are 24° — a tube parented to the pelvis turns away from the
+     thigh it is meant to cover and leaves bare skin at the hip. */
+  for (const leg of [parts.leftLeg, parts.rightLeg]) {
     const sl = loft([
-      /* deep enough to cover the back of the thigh: the top of the leg sits
-         further back than the front of the shorts */
-      { y: -0.082, rx: 0.101, rz: 0.112, cx: sx * 0.080, cz: 0.008 },
-      { y: -0.170, rx: 0.097, rz: 0.108, cx: sx * 0.084, cz: 0.010 },
-      { y: -0.222, rx: 0.092, rz: 0.104, cx: sx * 0.086, cz: 0.010 }
-    ], 10, MAT.shorts);
-    torso.add(sl);
+      { y: 0.065, rx: 0.084, rz: 0.094 },
+      { y: 0.010, rx: 0.092, rz: 0.103 },
+      { y: -0.070, rx: 0.091, rz: 0.101 },
+      { y: -0.130, rx: 0.088, rz: 0.098 },
+      { y: -0.165, rx: 0.085, rz: 0.094 }
+    ], 12, MAT.shorts);
+    leg.userData.thigh.add(sl);
   }
 
   /* the hem of the hoodie: a flared skirt she can swing, over the shorts */
   const hem = new THREE.Group();
-  hem.position.set(0, 0.030, 0);
+  hem.position.set(0, 0.085, 0);
   torso.add(hem);
   parts.hem = hem;
-  const hemFlare = loft([
-    { y: 0.070, rx: 0.180, rz: 0.132 },
-    { y: 0.030, rx: 0.192, rz: 0.144, rip: 0.018 },
-    { y: 0.000, rx: 0.200, rz: 0.150, rip: 0.024 },
-    { y: -0.030, rx: 0.204, rz: 0.154, rip: 0.026 },
-    { y: -0.052, rx: 0.203, rz: 0.153, rip: 0.022 }
-  ], 20, MAT.hoodie, { ripFreq: 7 });
-  hem.add(hemFlare);
-  hem.add(outline(hemFlare, 1.03));
+  /* a flared skirt here hung its far side between her thighs in profile, so
+     the hoodie's lower edge is this dark band alone, over the body of the top */
   const hemRing = loft([
-    { y: -0.052, rx: 0.203, rz: 0.153 },
-    { y: -0.070, rx: 0.200, rz: 0.150 }
-  ], 20, MAT.hoodieDark, { ripFreq: 7 });
+    { y: -0.030, rx: 0.188, rz: 0.134 },
+    { y: -0.048, rx: 0.184, rz: 0.130 }
+  ], 20, MAT.hoodieDark, { ripFreq: 7, caps: 'none' });
   hem.add(hemRing);
   parts.hemRing = hemRing;
 
@@ -5451,24 +5449,24 @@ function buildRider() {
 
   /* the hood itself: a bunched collar behind the neck, and its inner lip */
   const hood = new THREE.Group();
-  hood.position.set(0, 0.318, -0.060);
+  hood.position.set(0, 0.306, -0.052);
   chest.add(hood);
   parts.hood = hood;
   const hoodCrescent = new THREE.Mesh(
-    new THREE.TorusGeometry(0.100, 0.050, 8, 18, Math.PI * 1.15), MAT.hoodieDark);
+    new THREE.TorusGeometry(0.082, 0.030, 8, 18, Math.PI * 1.15), MAT.hoodieDark);
   hoodCrescent.rotation.set(Math.PI / 2, 0, Math.PI * 0.425);
   hoodCrescent.scale.set(1.0, 1.0, 0.86);
   hood.add(hoodCrescent);
   const hoodMass = loft([
-    { y: 0.026, rx: 0.120, rz: 0.078, cz: -0.044 },
-    { y: -0.018, rx: 0.132, rz: 0.086, cz: -0.050, rip: 0.03 },
-    { y: -0.058, rx: 0.124, rz: 0.080, cz: -0.048, rip: 0.04 },
-    { y: -0.090, rx: 0.096, rz: 0.062, cz: -0.038 },
-    { y: -0.110, rx: 0.066, rz: 0.044, cz: -0.030 }
+    { y: 0.024, rx: 0.104, rz: 0.068, cz: -0.034 },
+    { y: -0.010, rx: 0.114, rz: 0.074, cz: -0.038, rip: 0.03 },
+    { y: -0.042, rx: 0.106, rz: 0.068, cz: -0.036, rip: 0.04 },
+    { y: -0.068, rx: 0.082, rz: 0.053, cz: -0.028 },
+    { y: -0.084, rx: 0.056, rz: 0.037, cz: -0.022 }
   ], 18, MAT.hoodie, { ripFreq: 5 });
   hood.add(hoodMass);
   const hoodLip = new THREE.Mesh(
-    new THREE.TorusGeometry(0.086, 0.030, 6, 16, Math.PI * 1.35), MAT.hoodieLight);
+    new THREE.TorusGeometry(0.072, 0.020, 6, 16, Math.PI * 1.35), MAT.hoodieLight);
   hoodLip.rotation.set(Math.PI / 2, 0, Math.PI * 0.325);
   hoodLip.position.set(0, 0.018, 0.030);
   hood.add(hoodLip);
@@ -5502,7 +5500,7 @@ function buildRider() {
   const head = new THREE.Group();
   head.name = 'head';
   head.position.set(0, 0.402, 0.004);
-  head.scale.setScalar(0.86);            // one sixth of her height: a teen, not a mascot
+  head.scale.setScalar(0.84);            // a seventh of her height: the reference's head, not a mascot's
   chest.add(head);
   parts.head = head;
 
@@ -5536,9 +5534,9 @@ function buildRider() {
     earShadow.position.set(sx * 0.098, 0.052, -0.004);
     earShadow.rotation.z = sx * 0.16;
     head.add(earShadow);
-    const ear = sphereMesh(0.046, MAT.skin, 10, 8);
-    ear.scale.set(0.32, 1.02, 0.68);
-    ear.position.set(sx * 0.104, 0.052, -0.002);
+    const ear = sphereMesh(0.044, MAT.skin, 10, 8);
+    ear.scale.set(0.30, 1.02, 0.68);
+    ear.position.set(sx * 0.098, 0.050, -0.004);
     ear.rotation.z = sx * 0.16;
     head.add(ear);
     const inner = sphereMesh(0.026, MAT.skinDeep, 8, 6);
@@ -5615,12 +5613,13 @@ function buildRider() {
        what gives the profile its shape */
     const ear = 1 - smoothstep(0.0, 0.30, Math.abs(face - 1.16));
     const t = smoothstep(0.84, 2.55, face);
-    /* jaw-length at the temples, a hand's width lower at the nape: a bob that
-       reaches the shoulders, not a curtain to the collarbone. The two waves
-       are the layers: without them the edge is a smooth rim and the whole bob
-       reads as a helmet. */
-    const layers = 0.013 * Math.sin(face * 6.1) + 0.008 * Math.sin(face * 11.3 + 2.1);
-    return -0.100 - 0.062 * t + 0.058 * ear + layers;
+    /* the bob ends at the chin in front and just under it at the nape — this
+       is the length that reads in the reference (page 1: 102 px of head in a
+       642 px figure, one sixth), and it is what stops her looking like a
+       mascot. The two waves are the layers: without them the edge is a smooth
+       rim and the whole bob reads as a helmet. */
+    const layers = 0.011 * Math.sin(face * 6.1) + 0.007 * Math.sin(face * 11.3 + 2.1);
+    return -0.058 - 0.036 * t + 0.030 * ear + layers;
   };
   function hairPoint(th, v, out) {
     const face = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
@@ -5834,10 +5833,6 @@ function buildRider() {
     ], 14, MAT.hoodie, { ripFreq: 5, phase: side });
     arm.add(sleeve);
     arm.add(outline(sleeve, 1.045));
-    const seam = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.0065, 6, 18), MAT.hoodieDark);
-    seam.rotation.x = Math.PI / 2;
-    seam.position.set(0, 0.024, 0);
-    arm.add(seam);
 
     /* ribbed cuff */
     const cuff = loft([

@@ -217,9 +217,9 @@ ok(fat.length === 0, 'no hull is scaled far enough to read as a second skin',
 
 /* the inks: the rider is painted from the reference, not from a default */
 const hoodieInk = inkOf(P.chest).find((h) => { const c = rgbOf(h); return c[2] > c[0] + 40 && c[2] > 90; });
-ok(hoodieInk !== undefined && dist(rgbOf(hoodieInk), 0x2f55b0) < 70,
-  'the hoodie is royal blue, not navy and not a default material',
-  hoodieInk !== undefined ? hex6(hoodieInk) + ' · ' + dist(rgbOf(hoodieInk), 0x2f55b0) + ' from #2f55b0' : 'no blue found');
+ok(hoodieInk !== undefined && dist(rgbOf(hoodieInk), 0x355c95) < 70,
+  'the hoodie is the denim blue the reference wears, not navy and not a default material',
+  hoodieInk !== undefined ? hex6(hoodieInk) + ' · ' + dist(rgbOf(hoodieInk), 0x355c95) + ' from #355c95' : 'no blue found');
 const BROWNS = [0x6b4a30, 0x4d3322, 0xa87c50];
 const brownOf = (h) => Math.min(...BROWNS.map((b) => dist(rgbOf(h), b)));
 const hairInks = inkOf(P.hair).filter((h) => { const c = rgbOf(h); return c[0] > c[1] && c[1] > c[2] && lum(c) > 30 && lum(c) < 190; });
@@ -244,15 +244,17 @@ ok(earMeshes.length >= 2, 'an ear stands out from each side of her head',
   earMeshes.length + ' ear meshes · ' + (earMeshes.length ? Math.max(...earMeshes.map((m) => Math.abs(m.getWorldPosition(new THREE.Vector3()).x - P.head.getWorldPosition(new THREE.Vector3()).x))).toFixed(3) + ' m out' : '—'));
 
 const hemBottom = new THREE.Box3().setFromObject(P.hem).min.y;
-const shortsMeshes = meshesOf(P.torso).filter((m) => m.material && m.material.color
+/* the shorts legs ride on the legs now, so count shorts under torso and legs */
+const shortsMeshes = [...meshesOf(P.torso), ...meshesOf(P.leftLeg), ...meshesOf(P.rightLeg)].filter((m) => m.material && m.material.color
   && lum(rgbOf(m.material.color.getHex())) < 40 && !(m.userData && m.userData.outline));
 const shortsLow = shortsMeshes.length ? Math.min(...shortsMeshes.map((m) => new THREE.Box3().setFromObject(m).min.y)) : 0;
 ok(shortsMeshes.length >= 3 && shortsLow < hemBottom - 0.02,
   'black shorts hang below the hoodie hem, where they can be seen',
   shortsMeshes.length + ' shorts meshes · they reach ' + ((hemBottom - shortsLow) * 100).toFixed(0) + ' cm below the hem');
 
+/* the sock ink is the reference's off-white (#f7f5f0), not the old #f4f7f8 */
 const sockMeshes = meshesOf(P.leftLeg).filter((m) => m.material && m.material.color
-  && m.material.color.getHex() === 0xf4f7f8);
+  && m.material.color.getHex() === 0xf7f5f0);
 const sockTop = sockMeshes.length ? Math.max(...sockMeshes.map((m) => new THREE.Box3().setFromObject(m).max.y)) : 0;
 const sockBottom = sockMeshes.length ? Math.min(...sockMeshes.map((m) => new THREE.Box3().setFromObject(m).min.y)) : 0;
 ok(sockMeshes.length >= 1 && (sockTop - sockBottom) < 0.14,
@@ -344,7 +346,10 @@ ok(whiteEye > 0.01, 'with a highlight in them', (whiteEye * 100).toFixed(1) + '%
    a BackSide outline hull round an open hair shell produced, and nothing else
    in the gate could see it */
 const browBlack = frac(556, 118, 618, 146, (c) => lum(c) < 32);
-ok(browBlack < 0.10, 'the brow band is hair, not a black bar across her face',
+/* the bob is dark chocolate now — its roots really are near-black — so the
+   bar this catches is a *solid* ink one, which leaves no brown at all */
+const browBrown = frac(556, 118, 618, 146, (c) => c[0] > c[1] && c[1] > c[2] && lum(c) > 30 && lum(c) < 125);
+ok(browBlack < 0.30 && browBrown > 0.45, 'the brow band is hair, not a black bar across her face',
   (browBlack * 100).toFixed(1) + '% near-black');
 
 /* the four frames she is judged by, one after another: each one has to have

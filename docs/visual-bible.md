@@ -173,10 +173,10 @@ the contract and replaced what hangs under it.
 
 | | ink | built from |
 | --- | --- | --- |
-| skin | `#f6dcc6`, shade `#e4b9a2`, deep `#cf9b86` | skull sphere + a lofted jaw, ears (with a shade bowl), a nose cone, a shade under the lip and the chin |
-| hair | `#6b4a30`, dark `#4d3322`, light `#a87c50` | a parametric shell cut back at the face and at the ear, + 12 strands, 8 layer locks, 3 highlight bands, 6 fringe locks from a side part, 2 temple locks, a nape |
-| hoodie | `#2f55b0` royal blue, dark `#1e3a86`, light `#5b82d6` | a lofted body with folds, a yoke, a hood behind the neck, baggy sleeves with cuffs that cover the wrist, a hem that ends at the hip |
-| shorts / socks / shoes | `#1b1e24` / `#f4f7f8` / `#14161a`, sole `#d9dde1` | loose shorts wide enough to contain the thighs, ankle socks with a roll, low sneakers on white soles |
+| skin | `#f8d7bd`, shade `#dcae98`, deep `#c79383` | skull sphere + a lofted jaw, ears (with a shade bowl), a nose cone, a shade under the lip and the chin |
+| hair | `#43332e` dark chocolate, dark `#2b211f`, light `#6a5244` | a parametric shell cut back at the face and at the ear, + 12 strands, 8 layer locks, 3 highlight bands, 6 fringe locks from a side part, 2 temple locks, a nape |
+| hoodie | `#355c95` denim blue, dark `#1e2c59`, light `#4b74ad` | a lofted body with folds, a yoke, a hood lying flat behind the neck, baggy sleeves with cuffs that cover the wrist, a dark hem band at the hip |
+| shorts / socks / shoes | `#0c131d` / `#f7f5f0` / `#0b0b12`, sole `#e8ecef` | fitted shorts whose legs ride on the thighs, ankle socks with a roll, low compact sneakers on a thin white sole |
 
 The three bugs behind the look, and what fixed them:
 
@@ -260,9 +260,43 @@ measures pixels and a pixel box cannot see a silhouette. What actually changed:
   of the thigh is a dome now, and the shorts' legs are deep enough to cover the
   back of it.
 
-Proportions measured at this state: `1.61 m` of figure, `4.3` head-and-hair
-lengths tall (the hair hangs to the shoulders, which is why the box is longer
-than the skull's sixth), shoulders `0.44 m` across.
+### The third pass, measured off page 6
+
+Page 6 (three-quarter back view) is the proportions page: the figure is about
+**6.3 heads tall**, the head is about **two thirds of the shoulder width**,
+the legs are about **0.47 of the height**, and the inks are the darker ones in
+the table above. Measured against that, in screen space, what had to change:
+
+- **the head was a fifth of her, not a seventh.** Head scale `0.92 → 0.84`, ears
+  tucked in, hood shrunk to lie flat on the nape instead of reading as a
+  lifebuoy, bob shortened to end at the chin (the reference bob does not pass
+  the jaw, whatever the older pages suggest).
+- **the shorts read as a skirt with a bare hip.** The right hip showed skin all
+  the way from waist to thigh because the shorts' leg tubes were parented to
+  the pelvis: with her hips 55° across the board and her thighs pitched 24°,
+  a pelvis tube turns away from the thigh it is meant to cover. Deepening the
+  tube, widening the seat and lengthening it were all tried and none of them
+  closed it — the tubes now ride on the thighs (`leg.userData.thigh`), fitted
+  close, and the seat stops at the hip crease. `p4check` counts shorts meshes
+  under torso *and* legs now.
+- **the hoodie hem showed between her thighs.** The flared hem loft's far side
+  hung in the gap between the legs as a pointed blue tongue in profile; capping
+  it differently did not help because the wall itself shows. The flare is gone;
+  the dark hem band alone closes the hoodie's lower edge.
+- **the shoes were platforms.** Sole profile `0.013 → 0.010`, narrower and
+  shallower extrude, shoe scaled `0.88`: a low black sneaker with a thin white
+  line, as drawn.
+- **legs slimmed** (thigh top `rx 0.076 → 0.073`, knee sphere `0.066 → 0.059`,
+  sock rings down) so the bare leg reads as a leg, and the p4check ink targets
+  moved with the palette: hoodie `#355c95`, socks `#f7f5f0`, and the brow-band
+  check now asks for brown *and* not-too-much near-black, because the new bob's
+  roots legitimately are near-black — the bar it guards against leaves no brown
+  at all.
+
+Proportions at this state follow the page-6 measure: head about a seventh of
+the figure, bob ending at the chin, legs slim to the ankle. (A world-space
+head-count from bounding boxes overstates the head — skull box plus nose —
+so measure in screen space off the back still, as page 6 was measured.)
 
 Three probes live in `tools/` and are worth keeping: `_pick.mjs <shot> <x> <y>`
 names the mesh and material under a pixel, `_headaim.mjs` solves the head yaw a
