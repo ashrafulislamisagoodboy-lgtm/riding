@@ -32,6 +32,23 @@ window.devicePixelRatio=1;
 const GAME_MODULE = process.env.GAME_MODULE || new URL('./.build/game.mjs', import.meta.url).pathname;
 await import(GAME_MODULE);
 const DEBUG_OWNER = process.env.OWNER === '1';
+
+/* RIDER=owner paints every rider mesh a flat colour by its parent's name, so a
+   pixel can be traced back to the part that drew it. The legend prints once. */
+const OWNER_RIDER = process.env.RIDER === 'owner';
+const OWNER_TAGS = new Map();
+const OWNER_SWATCH = [[0.95,0.2,0.2],[0.2,0.9,0.3],[0.25,0.45,1],[0.95,0.85,0.2],[0.9,0.3,0.9],
+  [0.2,0.9,0.9],[0.95,0.55,0.15],[0.6,0.4,0.9],[0.5,0.85,0.6],[0.95,0.6,0.75],[0.4,0.4,0.45],[0.85,0.75,0.55]];
+function ownerSwatch(o) {
+  const tag = ((o.parent && (o.parent.name || o.parent.type)) || '?') + (o.userData && o.userData.outline ? '·outline' : '');
+  if (!OWNER_TAGS.has(tag)) {
+    const i = OWNER_TAGS.size % OWNER_SWATCH.length;
+    OWNER_TAGS.set(tag, OWNER_SWATCH[i]);
+    console.log(`  owner ${i}: ${tag}  rgb ${OWNER_SWATCH[i].join(',')}`);
+  }
+  return OWNER_TAGS.get(tag);
+}
+
 const G = window.GAME, T = G.track, SET = G.settings, LAND = G.landscape;
 const camera = G.refs.camera;
 
@@ -1497,6 +1514,7 @@ function drawRider(group) {
     const mat = o.material;
     const col = mat.color ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
     const vc = !!o.geometry.attributes.color;
+    if (OWNER_RIDER) { drawMesh(o, ownerSwatch(o), false, 0.30, false); return; }
     drawMesh(o, col, vc, 0.30, mat.isMeshToonMaterial === true);
   });
 }

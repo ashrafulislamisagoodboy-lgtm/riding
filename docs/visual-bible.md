@@ -248,9 +248,27 @@ measures pixels and a pixel box cannot see a silhouette. What actually changed:
   `tools/_headaim.mjs`, which solves the yaw from the head and camera positions
   for every frame. Only the face and eye boxes in `p4check` moved with it.
 
+- **the caps were inside out.** `loft()` capped the *first* ring as if it were
+  the top and capped it the same way whatever order the rings came in, so every
+  loft given top-to-bottom — the shorts, the shorts legs, the hem — had a flat
+  cap facing into itself. From behind you could read the road through the seat.
+  `'top'`/`'bottom'` now name the end by its y, and the fan is wound by the
+  direction the rings were given. `tools/_wind.mjs` is the check: it lists every
+  loft with its caps and whether they face out (all of them do now).
+- **the thigh was a pipe.** Its outline shares the geometry, so its cap surfaced
+  behind the hip as a flat dark patch whenever the leg pitched forward. The top
+  of the thigh is a dome now, and the shorts' legs are deep enough to cover the
+  back of it.
+
 Proportions measured at this state: `1.61 m` of figure, `4.3` head-and-hair
 lengths tall (the hair hangs to the shoulders, which is why the box is longer
 than the skull's sixth), shoulders `0.44 m` across.
+
+Three probes live in `tools/` and are worth keeping: `_pick.mjs <shot> <x> <y>`
+names the mesh and material under a pixel, `_headaim.mjs` solves the head yaw a
+frame needs to look at its lens, and `_wind.mjs` audits the loft caps. The
+rasteriser also has `RIDER=owner`, which paints each rider part a flat colour
+and prints the legend, for when a pixel needs a name.
 
 `node tools/p4check.mjs` is the gate — 48 checks over the rig, the joints, the
 inks, the ear, the shorts, the socks, the hand and all four rendered stills.

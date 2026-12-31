@@ -5115,20 +5115,27 @@ function buildRider() {
         idx.push(a, c, b, b, c, d);
       }
     }
-    /* caps: an open ring at the end of a sleeve reads as a pipe cut off */
+    /* caps: an open ring at the end of a sleeve reads as a pipe cut off. A cap
+       that faces into the loft is worse than none — the camera looks through
+       the end and sees the inside of the garment — so 'top' means the end with
+       the larger y whatever order the rings were given in. */
     const caps = o.caps === undefined ? 'both' : o.caps;
+    const asc = rings[0].y < rings[rings.length - 1].y;
     const capAt = (ri, up) => {
       const base = ri * (seg + 1);
       const ring = rings[ri];
       const ci = pos.length / 3;
       pos.push(ring.cx || 0, ring.y, ring.cz || 0);
+      /* the rings' own winding decides which order faces out: a loft given
+         bottom-to-top and one given top-to-bottom need opposite fans */
+      const wantUp = asc ? up : !up;
       for (let j = 0; j < seg; j++) {
         const a = base + j, b = base + j + 1;
-        if (up) idx.push(ci, b, a); else idx.push(ci, a, b);
+        if (wantUp) idx.push(ci, b, a); else idx.push(ci, a, b);
       }
     };
-    if (caps === 'both' || caps === 'top') capAt(0, rings[0].y > rings[rings.length - 1].y);
-    if (caps === 'both' || caps === 'bottom') capAt(rings.length - 1, rings[0].y < rings[rings.length - 1].y);
+    if (caps === 'both' || caps === 'top') capAt(asc ? rings.length - 1 : 0, true);
+    if (caps === 'both' || caps === 'bottom') capAt(asc ? 0 : rings.length - 1, false);
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
     const g = mesh.geometry;
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -5365,19 +5372,21 @@ function buildRider() {
 
   /* black shorts: a shaped seat and two short legs */
   const shorts = loft([
-    { y: 0.086, rx: 0.162, rz: 0.116 },
-    { y: 0.040, rx: 0.176, rz: 0.128 },
-    { y: -0.010, rx: 0.186, rz: 0.131 },
-    { y: -0.075, rx: 0.184, rz: 0.124 },
-    { y: -0.150, rx: 0.180, rz: 0.118 },
-    { y: -0.196, rx: 0.172, rz: 0.108 }
+    { y: 0.086, rx: 0.160, rz: 0.124 },
+    { y: 0.040, rx: 0.174, rz: 0.140 },
+    { y: -0.010, rx: 0.184, rz: 0.146 },
+    { y: -0.075, rx: 0.182, rz: 0.142 },
+    { y: -0.150, rx: 0.178, rz: 0.132 },
+    { y: -0.196, rx: 0.170, rz: 0.116 }
   ], 16, MAT.shorts);
   torso.add(shorts);
   for (const sx of [-1, 1]) {
     const sl = loft([
-      { y: -0.082, rx: 0.101, rz: 0.096, cx: sx * 0.080, cz: 0.026 },
-      { y: -0.170, rx: 0.097, rz: 0.092, cx: sx * 0.084, cz: 0.028 },
-      { y: -0.222, rx: 0.092, rz: 0.088, cx: sx * 0.086, cz: 0.028 }
+      /* deep enough to cover the back of the thigh: the top of the leg sits
+         further back than the front of the shorts */
+      { y: -0.082, rx: 0.101, rz: 0.112, cx: sx * 0.080, cz: 0.008 },
+      { y: -0.170, rx: 0.097, rz: 0.108, cx: sx * 0.084, cz: 0.010 },
+      { y: -0.222, rx: 0.092, rz: 0.104, cx: sx * 0.086, cz: 0.010 }
     ], 10, MAT.shorts);
     torso.add(sl);
   }
@@ -5388,16 +5397,17 @@ function buildRider() {
   torso.add(hem);
   parts.hem = hem;
   const hemFlare = loft([
-    { y: 0.070, rx: 0.178, rz: 0.120 },
-    { y: 0.030, rx: 0.190, rz: 0.128, rip: 0.018 },
-    { y: 0.000, rx: 0.200, rz: 0.133, rip: 0.024 },
-    { y: -0.018, rx: 0.202, rz: 0.135, rip: 0.026 }
+    { y: 0.070, rx: 0.180, rz: 0.132 },
+    { y: 0.030, rx: 0.192, rz: 0.144, rip: 0.018 },
+    { y: 0.000, rx: 0.200, rz: 0.150, rip: 0.024 },
+    { y: -0.030, rx: 0.204, rz: 0.154, rip: 0.026 },
+    { y: -0.052, rx: 0.203, rz: 0.153, rip: 0.022 }
   ], 20, MAT.hoodie, { ripFreq: 7 });
   hem.add(hemFlare);
   hem.add(outline(hemFlare, 1.03));
   const hemRing = loft([
-    { y: -0.018, rx: 0.200, rz: 0.133 },
-    { y: -0.034, rx: 0.198, rz: 0.131 }
+    { y: -0.052, rx: 0.203, rz: 0.153 },
+    { y: -0.070, rx: 0.200, rz: 0.150 }
   ], 20, MAT.hoodieDark, { ripFreq: 7 });
   hem.add(hemRing);
   parts.hemRing = hemRing;
