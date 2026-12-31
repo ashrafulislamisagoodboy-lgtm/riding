@@ -4873,9 +4873,9 @@ const P = {
   hair: 0x6b4a30,
   hairDark: 0x4d3322,
   hairLight: 0xa87c50,
-  hoodie: 0x3f63a4,
-  hoodieDark: 0x2c4a80,
-  hoodieLight: 0x6a8fc9,
+  hoodie: 0x2f55b0,
+  hoodieDark: 0x1e3a86,
+  hoodieLight: 0x5b82d6,
   shorts: 0x1b1e24,
   sock: 0xf4f7f8,
   shoe: 0x14161a,
@@ -4918,6 +4918,7 @@ function toon(hex, extra) {
 const MAT = {
   skin: toon(P.skin),
   skinShade: toon(P.skinShade),
+  skinDeep: toon(0xcf9b86),
   hair: toon(P.hair),
   hairDark: toon(P.hairDark),
   hairLight: toon(P.hairLight),
@@ -5234,17 +5235,17 @@ function buildRider() {
 
     /* thigh: wider at the hip, a knee at the bottom, a soft quad in front */
     const thigh = loft([
-      { y: 0.010, rx: 0.086, rz: 0.090, cz: 0.004 },
-      { y: -0.060, rx: 0.083, rz: 0.086, cz: 0.006 },
+      { y: 0.010, rx: 0.080, rz: 0.084, cz: 0.004 },
+      { y: -0.060, rx: 0.081, rz: 0.084, cz: 0.006 },
       { y: -0.160, rx: 0.074, rz: 0.078, cz: 0.004 },
       { y: -0.280, rx: 0.066, rz: 0.070, cz: 0.001 },
       { y: -0.370, rx: 0.060, rz: 0.063 },
       { y: -0.410, rx: 0.059, rz: 0.062 },
-      { y: -0.432, rx: 0.056, rz: 0.059 }
+      { y: -0.432, rx: 0.060, rz: 0.062 }
     ], 14, MAT.skin, { caps: 'top' });
     thighPivot.add(thigh);
     thighPivot.add(outline(thigh, 1.05));
-    const knee = sphereMesh(0.061, MAT.skin, 14, 12);
+    const knee = sphereMesh(0.065, MAT.skin, 14, 12);
     knee.scale.set(0.98, 1.05, 1.0);
     knee.position.set(0, -THIGH, 0.002);
     thighPivot.add(knee);
@@ -5257,29 +5258,28 @@ function buildRider() {
 
     /* calf: a belly at the back, a narrow ankle */
     const calf = loft([
-      { y: 0.030, rx: 0.058, rz: 0.060 },
-      { y: 0.008, rx: 0.058, rz: 0.060 },
-      { y: -0.055, rx: 0.058, rz: 0.064, cz: -0.010 },
-      { y: -0.130, rx: 0.055, rz: 0.058, cz: -0.006 },
-      { y: -0.220, rx: 0.046, rz: 0.048 },
-      { y: -0.320, rx: 0.038, rz: 0.040 },
-      { y: -0.405, rx: 0.036, rz: 0.038 }
+      { y: 0.030, rx: 0.062, rz: 0.064 },
+      { y: 0.008, rx: 0.062, rz: 0.064 },
+      { y: -0.055, rx: 0.063, rz: 0.070, cz: -0.012 },
+      { y: -0.130, rx: 0.058, rz: 0.062, cz: -0.008 },
+      { y: -0.220, rx: 0.047, rz: 0.050 },
+      { y: -0.320, rx: 0.039, rz: 0.041 },
+      { y: -0.405, rx: 0.037, rz: 0.039 }
     ], 12, MAT.skin, { caps: 'bottom' });
     shin.add(calf);
     shin.add(outline(calf, 1.05));
 
     /* white crew sock, rolled at the top, over the ankle */
     const sock = loft([
-      { y: -0.175, rx: 0.049, rz: 0.051 },
-      { y: -0.190, rx: 0.053, rz: 0.055 },
-      { y: -0.212, rx: 0.048, rz: 0.050 },
-      { y: -0.300, rx: 0.042, rz: 0.044 },
+      { y: -0.300, rx: 0.044, rz: 0.046 },
+      { y: -0.313, rx: 0.048, rz: 0.050 },
+      { y: -0.334, rx: 0.043, rz: 0.045 },
       { y: -0.405, rx: 0.040, rz: 0.042 }
     ], 12, MAT.sock);
     shin.add(sock);
-    const sockRoll = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.009, 6, 16), MAT.sock);
+    const sockRoll = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.007, 6, 16), MAT.sock);
     sockRoll.rotation.x = Math.PI / 2;
-    sockRoll.position.set(0, -0.192, 0);
+    sockRoll.position.set(0, -0.312, 0);
     shin.add(sockRoll);
 
     /* ankle: the shoe is turned across the deck */
@@ -5359,17 +5359,17 @@ function buildRider() {
 
   /* black shorts: a shaped seat and two short legs */
   const shorts = loft([
-    { y: 0.060, rx: 0.150, rz: 0.108 },
-    { y: -0.010, rx: 0.164, rz: 0.116 },
-    { y: -0.090, rx: 0.170, rz: 0.120 },
-    { y: -0.150, rx: 0.172, rz: 0.118 }
+    { y: 0.078, rx: 0.152, rz: 0.100 },
+    { y: -0.010, rx: 0.172, rz: 0.110 },
+    { y: -0.075, rx: 0.180, rz: 0.114 },
+    { y: -0.150, rx: 0.178, rz: 0.110 }
   ], 14, MAT.shorts);
   torso.add(shorts);
   for (const sx of [-1, 1]) {
     const sl = loft([
-      { y: -0.120, rx: 0.086, rz: 0.086, cx: sx * 0.082, cz: 0.030 },
-      { y: -0.185, rx: 0.080, rz: 0.080, cx: sx * 0.086, cz: 0.032 },
-      { y: -0.215, rx: 0.074, rz: 0.074, cx: sx * 0.088, cz: 0.032 }
+      { y: -0.082, rx: 0.105, rz: 0.100, cx: sx * 0.080, cz: 0.026 },
+      { y: -0.186, rx: 0.100, rz: 0.096, cx: sx * 0.084, cz: 0.028 },
+      { y: -0.248, rx: 0.095, rz: 0.091, cx: sx * 0.086, cz: 0.028 }
     ], 10, MAT.shorts);
     torso.add(sl);
   }
@@ -5380,16 +5380,16 @@ function buildRider() {
   torso.add(hem);
   parts.hem = hem;
   const hemFlare = loft([
-    { y: 0.070, rx: 0.172, rz: 0.120 },
-    { y: 0.024, rx: 0.184, rz: 0.128, rip: 0.018 },
-    { y: -0.012, rx: 0.194, rz: 0.134, rip: 0.024 },
-    { y: -0.032, rx: 0.198, rz: 0.137, rip: 0.026 }
+    { y: 0.070, rx: 0.166, rz: 0.116 },
+    { y: 0.030, rx: 0.176, rz: 0.122, rip: 0.018 },
+    { y: 0.000, rx: 0.184, rz: 0.127, rip: 0.024 },
+    { y: -0.018, rx: 0.186, rz: 0.129, rip: 0.026 }
   ], 20, MAT.hoodie, { ripFreq: 7 });
   hem.add(hemFlare);
   hem.add(outline(hemFlare, 1.03));
   const hemRing = loft([
-    { y: -0.032, rx: 0.196, rz: 0.136 },
-    { y: -0.048, rx: 0.194, rz: 0.134 }
+    { y: -0.018, rx: 0.184, rz: 0.127 },
+    { y: -0.034, rx: 0.182, rz: 0.125 }
   ], 20, MAT.hoodieDark, { ripFreq: 7 });
   hem.add(hemRing);
   parts.hemRing = hemRing;
@@ -5465,17 +5465,17 @@ function buildRider() {
 
   /* neck */
   const neck = loft([
-    { y: 0.310, rx: 0.052, rz: 0.050 },
-    { y: 0.360, rx: 0.048, rz: 0.047 },
-    { y: 0.404, rx: 0.046, rz: 0.045 }
+    { y: 0.302, rx: 0.050, rz: 0.049 },
+    { y: 0.336, rx: 0.046, rz: 0.045 },
+    { y: 0.368, rx: 0.044, rz: 0.043 }
   ], 12, MAT.skinShade, { caps: 'none' });
   chest.add(neck);
 
   /* =================== head ========================================= */
   const head = new THREE.Group();
   head.name = 'head';
-  head.position.set(0, 0.408, 0.004);
-  head.scale.setScalar(1.12);            // the reference is stylised: a head that carries a face
+  head.position.set(0, 0.402, 0.004);
+  head.scale.setScalar(0.86);            // one sixth of her height: a teen, not a mascot
   chest.add(head);
   parts.head = head;
 
@@ -5494,22 +5494,29 @@ function buildRider() {
   head.add(jaw);
 
   /* a small nose at the front of the jaw taper */
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.0115, 0.030, 4), MAT.skin);
-  nose.rotation.set(Math.PI * 0.52, Math.PI * 0.25, 0);
-  nose.position.set(0, 0.046, 0.089);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.040, 5), MAT.skin);
+  nose.rotation.set(Math.PI * 0.54, Math.PI * 0.2, 0);
+  nose.position.set(0, 0.042, 0.099);
   head.add(nose);
 
   /* ears — flattened shells, visible from the side, which is the angle the
      close shot and every profile in the reference are seen from */
   for (const sx of [-1, 1]) {
-    const ear = sphereMesh(0.033, MAT.skin, 10, 8);
-    ear.scale.set(0.44, 1.05, 0.74);
-    ear.position.set(sx * 0.099, 0.058, 0.000);
+    /* a hair-dark shadow behind the ear first: it is what makes a pale ear
+       read against a pale cheek instead of melting into it */
+    const earShadow = sphereMesh(0.056, MAT.hairDark, 10, 8);
+    earShadow.scale.set(0.30, 1.02, 0.70);
+    earShadow.position.set(sx * 0.112, 0.054, 0.002);
+    earShadow.rotation.z = sx * 0.16;
+    head.add(earShadow);
+    const ear = sphereMesh(0.052, MAT.skin, 10, 8);
+    ear.scale.set(0.34, 1.02, 0.70);
+    ear.position.set(sx * 0.119, 0.054, 0.004);
     ear.rotation.z = sx * 0.16;
     head.add(ear);
-    const inner = sphereMesh(0.019, MAT.skinShade, 8, 6);
-    inner.scale.set(0.30, 0.95, 0.62);
-    inner.position.set(sx * 0.104, 0.060, 0.000);
+    const inner = sphereMesh(0.030, MAT.skinDeep, 8, 6);
+    inner.scale.set(0.18, 0.80, 0.48);
+    inner.position.set(sx * 0.130, 0.056, 0.006);
     head.add(inner);
   }
 
@@ -5526,12 +5533,12 @@ function buildRider() {
     const shine = sphereMesh(0.0045, MAT.eyeShine, 6, 6);
     shine.position.set(sx * 0.045, 0.058, 0.096);
     head.add(shine);
-    const lash = boxMesh(0.0155, 0.0045, 0.008, MAT.eyeLash);
-    lash.position.set(sx * 0.044, 0.065, 0.089);
+    const lash = boxMesh(0.0175, 0.0040, 0.008, MAT.eyeLash);
+    lash.position.set(sx * 0.043, 0.0615, 0.089);
     lash.rotation.z = sx * -0.22;
     head.add(lash);
-    const brow = boxMesh(0.028, 0.0050, 0.008, MAT.hair);
-    brow.position.set(sx * 0.043, 0.079, 0.084);
+    const brow = boxMesh(0.030, 0.0048, 0.008, MAT.hair);
+    brow.position.set(sx * 0.042, 0.0735, 0.085);
     brow.rotation.z = sx * -0.12;
     head.add(brow);
     /* the cheek and eye-socket shade that keeps a flat face from reading flat */
@@ -5550,10 +5557,16 @@ function buildRider() {
   lipShade.position.set(0, -0.014, 0.090);
   head.add(lipShade);
   /* the nose: a wedge of shade, not a cone sticking out of her face */
-  const noseShade = sphereMesh(0.0095, MAT.skinShade, 8, 6);
-  noseShade.scale.set(0.75, 1.25, 0.7);
-  noseShade.position.set(0, 0.030, 0.088);
+  const noseShade = sphereMesh(0.0075, MAT.skinShade, 8, 6);
+  noseShade.scale.set(0.85, 0.55, 0.5);
+  noseShade.position.set(0, 0.0255, 0.0905);
   head.add(noseShade);
+  /* the shadow of the jaw on the neck: the one line that separates a head
+     from the shoulders it sits on */
+  const underChin = sphereMesh(0.030, MAT.skinShade, 10, 8);
+  underChin.scale.set(1.5, 0.42, 0.9);
+  underChin.position.set(0, -0.070, 0.040);
+  head.add(underChin);
 
   /* =================== hair: a bob, not a helmet ===================== */
   const hair = new THREE.Group();
@@ -5570,12 +5583,14 @@ function buildRider() {
      what lets a chin-length bob pass under a jaw that a sphere cannot. */
   const HC = { y: 0.086, z: -0.004, r: 0.116 };         // the skull under the hair
   const tipAt = (face) => {
-    if (face < 0.80) return -0.020;                     // the hairline over the brow
+    if (face < 0.84) return -0.030;                     // the hairline over the brow
     /* the ear is not covered: the bob is cut back around it, which is also
        what gives the profile its shape */
-    const ear = 1 - smoothstep(0.0, 0.34, Math.abs(face - 1.14));
-    const t = smoothstep(0.80, 2.55, face);
-    return -0.026 - 0.060 * t + 0.044 * ear;
+    const ear = 1 - smoothstep(0.0, 0.30, Math.abs(face - 1.16));
+    const t = smoothstep(0.84, 2.55, face);
+    /* jaw-length at the temples, a hand's width lower at the nape: a bob that
+       reaches the shoulders, not a curtain to the collarbone */
+    return -0.100 - 0.062 * t + 0.058 * ear;
   };
   function hairPoint(th, v, out) {
     const face = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
@@ -5597,7 +5612,9 @@ function buildRider() {
   const _hp = new THREE.Vector3();
 
   /* --- the shell: one grid, with the face's arc simply not painted --- */
-  const SEGA = 54, ROWS = 14;
+  /* how much of the face the shell gives back, as a fraction of the way down */
+  const openAt = (v) => 1.22 * smoothstep(0.30, 0.70, v);
+  const SEGA = 54, ROWS = 16;
   const shellPos = [], shellIdx = [];
   for (let i = 0; i <= SEGA; i++) {
     const th = (i / SEGA) * Math.PI * 2 - Math.PI;
@@ -5612,9 +5629,12 @@ function buildRider() {
     const face = Math.min(Math.abs(th0), Math.abs(th1));
     for (let j = 0; j < ROWS; j++) {
       const v = j / ROWS;
-      /* leave her face open: the opening is narrow at the brow and wider at
-         the jaw, so the hair frames her face instead of walling it off */
-      if (v > 0.50 && face < 0.34 + 0.92 * v) continue;
+      /* leave her face open: the opening runs from the brow down to the jaw,
+         so the hair frames her face instead of walling it off */
+      if (face < openAt(v)) continue;
+      /* and a window over the ear, so the profile is a face and an ear with
+         hair behind them rather than one brown slab */
+      if (face > 1.06 && face < 1.98 && v > 0.44 && v < 0.92) continue;
       const a = i * (ROWS + 1) + j, b = a + 1;
       const c = (i + 1) * (ROWS + 1) + j, d = c + 1;
       shellIdx.push(a, c, b, b, c, d);
@@ -5666,17 +5686,24 @@ function buildRider() {
   }
 
   parts.hairStrands = [];
+  /* strands where a bob actually falls — over the back and behind the ear,
+     plus one soft lock in front of it. Nothing hangs over the ear itself,
+     because the ear is meant to be seen in profile. */
   const strandPlan = [
-    [-2.95, 0.10, 1.02, 0.030, MAT.hairDark],
-    [-2.45, 0.08, 1.06, 0.034, MAT.hair],
-    [-1.98, 0.06, 1.03, 0.031, MAT.hairLight],
-    [-1.52, 0.05, 1.00, 0.033, MAT.hair],
-    [-1.10, 0.06, 0.96, 0.028, MAT.hairDark],
-    [1.10, 0.06, 0.96, 0.028, MAT.hairDark],
-    [1.52, 0.05, 1.00, 0.033, MAT.hair],
-    [1.98, 0.06, 1.03, 0.031, MAT.hairLight],
-    [2.45, 0.08, 1.06, 0.034, MAT.hair],
-    [2.95, 0.10, 1.02, 0.030, MAT.hairDark]
+    [-3.10, 0.12, 1.00, 0.030, MAT.hair],
+    [-2.78, 0.10, 1.04, 0.028, MAT.hairLight],
+    [-2.95, 0.10, 1.02, 0.028, MAT.hairDark],
+    [-2.48, 0.08, 1.06, 0.030, MAT.hair],
+    [-2.02, 0.06, 1.03, 0.028, MAT.hairLight],
+    [-2.16, 0.08, 0.98, 0.026, MAT.hair],
+    [-0.82, 0.12, 0.80, 0.022, MAT.hairDark],
+    [0.82, 0.12, 0.80, 0.022, MAT.hairDark],
+    [2.16, 0.08, 0.98, 0.026, MAT.hair],
+    [2.02, 0.06, 1.03, 0.028, MAT.hairLight],
+    [2.48, 0.08, 1.06, 0.030, MAT.hair],
+    [2.95, 0.10, 1.02, 0.028, MAT.hairDark],
+    [2.78, 0.10, 1.04, 0.028, MAT.hairLight],
+    [3.10, 0.12, 1.00, 0.030, MAT.hair]
   ];
   for (const [th, v0, v1, wid, mat] of strandPlan) {
     const g = new THREE.Group();
@@ -5686,13 +5713,31 @@ function buildRider() {
     parts.hairStrands.push(g);
   }
 
+  /* --- a shorter tier laid over the long one: the layers, and the bands of
+     lighter brown that read as shine on them --------------------------- */
+  const layerPlan = [
+    [-2.72, 0.16, 0.68, 0.028], [-2.14, 0.12, 0.60, 0.030], [-1.44, 0.16, 0.52, 0.026],
+    [0.00, 0.14, 0.74, 0.034], [-0.00, 0.20, 0.56, 0.030],
+    [1.44, 0.16, 0.52, 0.026], [2.14, 0.12, 0.60, 0.030], [2.72, 0.16, 0.68, 0.028]
+  ];
+  for (const [th, v0, v1, wid] of layerPlan) {
+    hair.add(hairRibbon(th, v0, v1, wid, MAT.hair, 0.010));
+  }
+  for (const [th, v0, v1, wid] of [[-0.42, 0.10, 0.52, 0.042], [0.62, 0.14, 0.50, 0.036], [2.32, 0.12, 0.54, 0.038]]) {
+    hair.add(hairRibbon(th, v0, v1, wid, MAT.hairLight, 0.014));
+  }
+
   /* --- the fringe: five locks swept from a side part across her brow -- */
+  /* the part sits a little left of centre; every lock is combed away from it
+     and the ones on the far side are the longer, which is what reads as a
+     side parting rather than a fringe cut straight across */
   const fringePlan = [
-    [-0.82, 0.28, 0.38, 0.028, MAT.hairLight],
-    [-0.50, 0.25, 0.41, 0.030, MAT.hairLight],
-    [-0.18, 0.23, 0.39, 0.028, MAT.hair],
-    [0.14, 0.25, 0.36, 0.026, MAT.hairLight],
-    [0.46, 0.28, 0.34, 0.024, MAT.hair]
+    [-0.96, 0.20, 0.34, 0.024, MAT.hair],
+    [-0.58, 0.16, 0.38, 0.030, MAT.hairLight],
+    [-0.30, 0.17, 0.42, 0.030, MAT.hairLight],
+    [0.02, 0.21, 0.45, 0.028, MAT.hair],
+    [0.34, 0.24, 0.40, 0.026, MAT.hairLight],
+    [0.66, 0.27, 0.35, 0.022, MAT.hair]
   ];
   for (const [th, v0, v1, wid, mat] of fringePlan) {
     hair.add(hairRibbon(th, v0, v1, wid, mat, 0.016));
@@ -5710,8 +5755,8 @@ function buildRider() {
   /* --- a nape under the shell, so its inside never shows ------------ */
   const nape = loft([
     { y: 0.020, rx: 0.070, rz: 0.068, cz: -0.026 },
-    { y: -0.040, rx: 0.064, rz: 0.062, cz: -0.030 },
-    { y: -0.090, rx: 0.046, rz: 0.044, cz: -0.026 }
+    { y: -0.050, rx: 0.064, rz: 0.062, cz: -0.030 },
+    { y: -0.112, rx: 0.048, rz: 0.046, cz: -0.024 }
   ], 12, MAT.hairDark);
   hair.add(nape);
   parts.hairNape = nape;
@@ -5721,7 +5766,9 @@ function buildRider() {
   for (const sx of [-1, 1]) {
     const g = new THREE.Group();
     g.userData.restX = 0;
-    g.add(hairRibbon(sx * 0.92, 0.52, 1.16, 0.032, MAT.hair, 0.010));
+    /* a soft lock at the temple, above the cheekbone — low enough to frame the
+       face from the front, high enough to leave the profile a jaw */
+    g.add(hairRibbon(sx * 0.74, 0.30, 0.62, 0.024, MAT.hair, 0.010));
     hair.add(g);
     parts.hairLocks.push(g);
   }
@@ -5799,6 +5846,9 @@ function buildRider() {
     thumb.rotation.set(0.5, 0, side * -0.7);
     hand.add(thumb);
 
+    /* the lower sleeve, the wrist and the hand hang off the elbow — without
+       this line they are built, held in userData, and never drawn */
+    arm.add(forearm);
     arm.userData.forearm = forearm;
     arm.userData.hand = hand;
     return arm;
@@ -11655,6 +11705,30 @@ const SHOT_FRAMES = {
   close: {
     t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95,
     cam: { ahead: 1.46, side: 1.62, up: 1.14, lookUp: 0.86, fov: 46 }
+  },
+  /* Character pass: the three views the model is judged from — behind her,
+     her profile, and the front three-quarter. Same frozen instant, same
+     standing pose, only the lens moves. */
+  back: {
+    t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95,
+    cam: { ahead: -2.05, side: 0.14, up: 1.14, lookUp: 0.94, fov: 50 },
+    head: [0.02, 0.34, 0.00]
+  },
+  side: {
+    t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95,
+    cam: { ahead: 0.06, side: 2.05, up: 1.12, lookUp: 0.94, fov: 50 },
+    head: [0.02, 0.02, 0.00]
+  },
+  front: {
+    t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95,
+    cam: { ahead: 1.80, side: 0.90, up: 1.12, lookUp: 0.94, fov: 50 },
+    head: [0.03, 0.18, 0.00]
+  },
+  /* a head close-up, for judging the face and the hair rather than the outfit */
+  face: {
+    t: 0, distance: 3.0, speed: 0, renGap: 7.4, renLateral: 2.45, lateral: -0.95,
+    cam: { ahead: 0.62, side: 0.46, up: 1.34, lookUp: 1.34, fov: 17 },
+    head: [0.02, 0.42, 0.00]
   }
 };
 GAME.shotFrames = SHOT_FRAMES;
@@ -11683,7 +11757,11 @@ function parseShotRequest(search) {
     (raw === '0' || raw === 'start') ? 'start' :
     (raw === '8' || raw === '8s' || raw === 'eight') ? '8s' :
     (raw === '16' || raw === '16s' || raw === 'sixteen') ? '16s' :
-    (raw === 'close' || raw === 'c') ? 'close' : null;
+    (raw === 'close' || raw === 'c') ? 'close' :
+    (raw === 'back' || raw === 'b') ? 'back' :
+    (raw === 'side' || raw === 's') ? 'side' :
+    (raw === 'front' || raw === 'f' || raw === '34') ? 'front' :
+    (raw === 'face') ? 'face' : null;
   if (!key) return null;
   return {
     key,
@@ -11802,6 +11880,13 @@ function applyShot(key, options) {
     );
     camera.updateMatrixWorld(true);
   }
+  /* a frame may square her head up for the lens: the standing pose turns it
+     away from the camera, which is right in play and useless in a portrait */
+  if (frame.head) {
+    RIG.head.rotation.set(frame.head[0], frame.head[1], frame.head[2]);
+    RIG.head.updateMatrixWorld(true);
+  }
+
   sky.position.copy(camera.position);
   for (let i = 0; i < skyClouds.length; i++) {
     const c = skyClouds[i];

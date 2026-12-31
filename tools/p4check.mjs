@@ -177,7 +177,7 @@ for (const m of meshesOf(P.head)) {
 }
 const headH = headBox.max.y - headBox.min.y;
 const ratio = PV.height / headH;
-ok(ratio > 4.2 && ratio < 7.2, 'the head is stylised-large but not a mascot: about five heads tall',
+ok(ratio > 5.2 && ratio < 7.0, 'a normal teen: six heads tall, not a chibi',
   ratio.toFixed(2) + ' heads tall · head ' + (headH * 100).toFixed(0) + ' cm');
 ok(headH > 0.18 && headH < 0.36, 'and the head itself is a head: a little large, the way the reference draws her', (headH * 100).toFixed(0) + ' cm');
 
@@ -217,9 +217,9 @@ ok(fat.length === 0, 'no hull is scaled far enough to read as a second skin',
 
 /* the inks: the rider is painted from the reference, not from a default */
 const hoodieInk = inkOf(P.chest).find((h) => { const c = rgbOf(h); return c[2] > c[0] + 40 && c[2] > 90; });
-ok(hoodieInk !== undefined && dist(rgbOf(hoodieInk), 0x3f63a4) < 70,
-  'the hoodie is the reference blue, not a default material',
-  hoodieInk !== undefined ? hex6(hoodieInk) + ' · ' + dist(rgbOf(hoodieInk), 0x3f63a4) + ' from #3f63a4' : 'no blue found');
+ok(hoodieInk !== undefined && dist(rgbOf(hoodieInk), 0x2f55b0) < 70,
+  'the hoodie is royal blue, not navy and not a default material',
+  hoodieInk !== undefined ? hex6(hoodieInk) + ' · ' + dist(rgbOf(hoodieInk), 0x2f55b0) + ' from #2f55b0' : 'no blue found');
 const BROWNS = [0x6b4a30, 0x4d3322, 0xa87c50];
 const brownOf = (h) => Math.min(...BROWNS.map((b) => dist(rgbOf(h), b)));
 const hairInks = inkOf(P.hair).filter((h) => { const c = rgbOf(h); return c[0] > c[1] && c[1] > c[2] && lum(c) > 30 && lum(c) < 190; });
@@ -237,6 +237,36 @@ const eyeMeshes = meshesOf(P.head).filter((m) => m.material && lum(rgbOf(m.mater
 ok(eyeMeshes.length >= 2, 'she has eyes, and they are dark enough to read at a distance',
   eyeMeshes.length + ' dark meshes on the head');
 
+/* the ear, the shorts, the socks and the hand: the four things the pass test
+   names that a blob body never has */
+const earMeshes = meshesOf(P.head).filter((m) => Math.abs(m.getWorldPosition(new THREE.Vector3()).x - P.head.getWorldPosition(new THREE.Vector3()).x) > 0.075);
+ok(earMeshes.length >= 2, 'an ear stands out from each side of her head',
+  earMeshes.length + ' ear meshes · ' + (earMeshes.length ? Math.max(...earMeshes.map((m) => Math.abs(m.getWorldPosition(new THREE.Vector3()).x - P.head.getWorldPosition(new THREE.Vector3()).x))).toFixed(3) + ' m out' : '—'));
+
+const hemBottom = new THREE.Box3().setFromObject(P.hem).min.y;
+const shortsMeshes = meshesOf(P.torso).filter((m) => m.material && m.material.color
+  && lum(rgbOf(m.material.color.getHex())) < 40 && !(m.userData && m.userData.outline));
+const shortsLow = shortsMeshes.length ? Math.min(...shortsMeshes.map((m) => new THREE.Box3().setFromObject(m).min.y)) : 0;
+ok(shortsMeshes.length >= 3 && shortsLow < hemBottom - 0.02,
+  'black shorts hang below the hoodie hem, where they can be seen',
+  shortsMeshes.length + ' shorts meshes · they reach ' + ((hemBottom - shortsLow) * 100).toFixed(0) + ' cm below the hem');
+
+const sockMeshes = meshesOf(P.leftLeg).filter((m) => m.material && m.material.color
+  && m.material.color.getHex() === 0xf4f7f8);
+const sockTop = sockMeshes.length ? Math.max(...sockMeshes.map((m) => new THREE.Box3().setFromObject(m).max.y)) : 0;
+const sockBottom = sockMeshes.length ? Math.min(...sockMeshes.map((m) => new THREE.Box3().setFromObject(m).min.y)) : 0;
+ok(sockMeshes.length >= 1 && (sockTop - sockBottom) < 0.14,
+  'the socks are ankle socks, not crew socks', ((sockTop - sockBottom) * 100).toFixed(0) + ' cm of sock');
+
+const handBoxL = new THREE.Box3().setFromObject(P.leftArm.userData.hand);
+const sleeveBoxL = new THREE.Box3();
+for (const c of P.leftArm.userData.forearm.children) {
+  if (c !== P.leftArm.userData.hand) sleeveBoxL.expandByObject(c);
+}
+const handOut = handBoxL.min.y < sleeveBoxL.min.y - 0.005;
+ok(handOut, 'the hand is drawn past the end of the sleeve, not hidden inside it',
+  handOut ? 'the hand ends ' + ((sleeveBoxL.min.y - handBoxL.min.y) * 100).toFixed(1) + ' cm below the cuff' : 'hand inside the sleeve');
+
 /* ---------------------------------------------------------------- shots --- */
 const cam = G.refs.camera;
 const chaseAt = (key) => {
@@ -252,6 +282,10 @@ ok(dc < d8 * 0.7, 'and it is unmistakably nearer than the chase lens',
   'close ' + dc.toFixed(2) + ' m vs 8 s ' + d8.toFixed(2) + ' m');
 const cfg = G.shotFrames || {};
 ok(!!(cfg.close && cfg.close.cam), 'the close frame carries its own camera offset', cfg.close ? Object.keys(cfg.close).join(', ') : 'no close frame');
+for (const k of ['back', 'side', 'front']) {
+  ok(!!(cfg[k] && cfg[k].cam), 'the ' + k + ' view is a recorded frame with its own lens',
+    cfg[k] ? (Math.hypot(cfg[k].cam.ahead, cfg[k].cam.side)).toFixed(2) + ' m out, fov ' + cfg[k].cam.fov : 'missing');
+}
 chaseAt('start');
 
 /* ---------------------------------------------------------------- still --- */
@@ -288,6 +322,8 @@ const med = (x0, y0, x1, y1) => {
 };
 
 ok(w === 1280 && h === 720, 'the close still is the same size as the chase stills', w + '×' + h);
+/* the close still is the head-and-shoulders check; the three views are checked
+   at the bottom of the file, where each is opened in turn */
 
 /* the face, at the middle of the frame */
 const skinFrac = frac(556, 152, 600, 186, (c) => lum(c) > 195 && c[0] > c[1] && c[1] >= c[2]);
@@ -308,9 +344,21 @@ const browBlack = frac(556, 118, 618, 146, (c) => lum(c) < 32);
 ok(browBlack < 0.10, 'the brow band is hair, not a black bar across her face',
   (browBlack * 100).toFixed(1) + '% near-black');
 
-/* the hair reads brown around the face */
-const hairFrac = frac(528, 130, 548, 175, (c) => c[0] > c[1] + 10 && c[1] > c[2] + 4 && lum(c) < 170);
-ok(hairFrac > 0.35, 'the bob is brown hair at the edge of the frame', (hairFrac * 100).toFixed(0) + '% brown');
+/* the four frames she is judged by, one after another: each one has to have
+   her brown bob in it, seen from its own side */
+const brown = (c) => c[0] > c[1] + 10 && c[1] > c[2] + 4 && lum(c) < 180;
+for (const view of ['back', 'side', 'front']) {
+  const file = path.join(repo, 'screens', `shot_${view}.png`);
+  if (!fs.existsSync(file)) { ok(false, `the ${view} still exists`, 'missing — run node tools/shots.mjs ' + view); continue; }
+  const im = readPNG(file);
+  const at2 = (x, y) => { const i = (y * im.w + x) * 3; return [im.px[i], im.px[i + 1], im.px[i + 2]]; };
+  let nb = 0, nt = 0;
+  for (let y = 110; y < 200; y++) for (let x = 540; x < 720; x++) { nt++; if (brown(at2(x, y))) nb++; }
+  const f = nb / nt;
+  ok(im.w === 1280 && im.h === 720 && f > 0.12,
+    `the ${view} still is a 1280x720 frame with her brown bob in it`,
+    `${im.w}×${im.h} · ${(f * 100).toFixed(0)}% of the head band is hair`);
+}
 
 /* the hoodie is blue and it is over a body, not a blob */
 const hoodieBlue = frac(565, 215, 640, 255, (c) => c[2] > c[0] + 40);

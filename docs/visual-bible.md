@@ -161,41 +161,58 @@ under every car. Fog: `#d2ecfb`, 420 → 2900 m, so the near ridges keep theirs.
 `node tools/p2check.mjs` is the gate — 33 checks over the inks, the rig and the
 rendered still.
 
-## 11b. Part 4 — the rider
+## 11b. Character fix 1 — the player model, hair and outfit
 
 She used to be eight nodes and a few capsules. She is now built: a skull and a
-jaw that tapers to a chin, ears, a nose, eyes with a lash and a highlight, hair
-that is a bob rather than a helmet, a hoodie with a hood, drawstrings, cuffs and
-a hem that flares when she carves, hands with fingers, shoes with soles. Every
-handle the rest of the game reaches for is unchanged — the pose rig, the mirror,
-`browserverify` — because the rebuild kept the contract and replaced what hangs
-under it.
+jaw that taper to a chin, ears that stand out of the hair with a shadow behind
+them, a nose, eyes with a lash and a highlight, brows, a small mouth — and a bob
+cut in layers with a side part and bands of lighter brown. Six heads tall, so a
+teen and not a mascot. Every handle the rest of the game reaches for is
+unchanged — the pose rig, the mirror, `browserverify` — because the rebuild kept
+the contract and replaced what hangs under it.
 
 | | ink | built from |
 | --- | --- | --- |
-| skin | `#f6dcc6`, shade `#e4b9a2` | skull sphere + a lofted jaw, ears, small nose, a shade wedge under the lip |
-| hair | `#6b4a30`, dark `#4d3322`, light `#a87c50` | a parametric shell cut back at the ears, plus 10 strands, 5 fringe locks, 3 highlights, 2 cheek locks and a nape |
-| hoodie | `#3f63a4`, dark `#2c4a80`, light `#6a8fc9` | a lofted body with folds, a yoke, a hood, sleeves with cuffs, a hem that swings |
-| shorts / socks / shoes | `#1b1e24` / `#f4f7f8` / `#14161a` | lofted, with the sole white `#d9dde1` |
+| skin | `#f6dcc6`, shade `#e4b9a2`, deep `#cf9b86` | skull sphere + a lofted jaw, ears (with a shade bowl), a nose cone, a shade under the lip and the chin |
+| hair | `#6b4a30`, dark `#4d3322`, light `#a87c50` | a parametric shell cut back at the face and at the ear, + 12 strands, 8 layer locks, 3 highlight bands, 6 fringe locks from a side part, 2 temple locks, a nape |
+| hoodie | `#2f55b0` royal blue, dark `#1e3a86`, light `#5b82d6` | a lofted body with folds, a yoke, a hood behind the neck, baggy sleeves with cuffs that cover the wrist, a hem that ends at the hip |
+| shorts / socks / shoes | `#1b1e24` / `#f4f7f8` / `#14161a`, sole `#d9dde1` | loose shorts wide enough to contain the thighs, ankle socks with a roll, low sneakers on white soles |
 
-The two bugs behind the look, and what fixed them:
+The three bugs behind the look, and what fixed them:
 
+- **there were no hands at all.** The forearm — lower sleeve, wrist, palm,
+  fingers, thumb — was built and then only stored in `userData`; it was never
+  parented to the arm, so every frame since the rebuild drew an upper sleeve
+  with a cap on the elbow. `arm.add(forearm)` is the whole fix, and `p4check`
+  now measures the hand against the cuff it hangs past.
 - **the black bar across her brow** was the *outline hull* of the hair: a
-  BackSide copy of an open shell reads as its own inside, and from the close
-  lens that inside sat exactly on her eyes. The bob is open at the face, so it
-  gets no hull; the shading steps do the work instead. Nothing else in the
-  gates could see it, so `p4check` measures the brow band.
-- **the pipe arms and the floating body** were three things: sleeve radii that
-  were wider than her thigh, loft ends left uncapped so an open ring read as a
-  cut pipe, and joints whose outline caps drew a dark seam at the knee. Sleeves
-  are now arm-sized, `loft()` caps its ends (or is told which end not to), and
-  the thigh and calf each cap only at the outside.
+  BackSide copy of an open shell reads as its own inside, and from a close lens
+  that inside sat exactly on her eyes. The bob is open at the face, so it gets
+  no hull; the shading steps do the work instead.
+- **the pipe arms and the floating body** were three things: sleeve radii wider
+  than her thigh, loft ends left uncapped so an open ring read as a cut pipe,
+  and joints whose outline caps drew a dark seam at the knee. Sleeves are now
+  arm-sized, `loft()` caps its ends (or is told which end not to), and the thigh
+  and calf each cap only at the outside.
 
-`?shot=close` (or `node tools/shots.mjs close`) seats the same frozen state as
-the 8 s frame and brings the lens in to a three-quarter pass at 2.5 m, so her
-face, ear, hair, hood and hands can be looked at side by side with the chase
-frames. `node tools/p4check.mjs` is the gate — 39 checks over the rig, the
-joints, the inks, the close frame and the rendered still.
+### The three judging views
+
+`node tools/shots.mjs back side front` (or `?shot=back|side|front`) renders the
+same frozen standing frame from three lenses two metres out at 50°:
+
+- **back** — `ahead -2.05, side 0.14`: the bob on her shoulders, the hood behind
+  her neck, the sleeve cuffs, the hands, the shorts below the hem.
+- **side** — `ahead 0.06, side 2.05`: a true profile, her head squared to the
+  lens by the frame's `head` override (the standing pose turns it away) — face,
+  eye, nose, ear, jaw, and the hair hanging behind them.
+- **front** — `ahead 1.80, side 0.90`: the front three-quarter.
+
+The `head` override exists because a portrait of a rider who is looking at the
+road is a portrait of her hair; it is a shot-only override and never touches
+play.
+
+`node tools/p4check.mjs` is the gate — 48 checks over the rig, the joints, the
+inks, the ear, the shorts, the socks, the hand and all four rendered stills.
 
 ## 12. Gap table — current 8 s still vs the closest reference frame
 
